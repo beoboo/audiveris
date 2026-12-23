@@ -234,9 +234,18 @@ public class EndingsBuilder
         }
 
         // Check minimum vertical gap with staff below
-        // (this is waived, further down, if a leg prolongs a barline of the staff)
+        // (this is relaxed, further down, if a leg prolongs a barline of the staff)
         final Point center = segment.getCenter();
         final double yGap = staff.distanceTo(center);
+
+        if (yGap < params.minGapFromStaffLow) {
+            // Whatever its legs, a line that close is no ending (it can be a line of the staff
+            // itself, when the staff lines were not all recognized)
+            logger.debug("Ending {} much too close to staff#{}", segment, staff.getId());
+
+            return null;
+        }
+
         final boolean closeToStaff = yGap < params.minGapFromStaff;
 
         // Check with related measure length
@@ -276,7 +285,7 @@ public class EndingsBuilder
         final Filament rightLeg = lookupLeg(seg, rightPt, rightStaffY, system);
 
         // A bracket with a left leg and its number is an ending, whatever its length and height
-        final boolean numbered = (leftLeg != null) && hasNumber(line, leftLeg, rightLeg, system);
+        final boolean numbered = (leftLeg != null) && hasNumber(line, leftStaffY, system);
 
         if (shortForMeasure && !numbered) {
             logger.debug("Ending {} too short compared with related {}", segment, measure);
@@ -493,34 +502,33 @@ public class EndingsBuilder
     // hasNumber //
     //-----------//
     /**
-     * Report whether an ending number is printed within the bracket made of the provided line
-     * and legs.
+     * Report whether an ending number is printed in the left corner of the bracket, between
+     * the provided line and the staff below.
      * <p>
      * The last ending of a series is often drawn open and much shorter than its measure,
      * especially when it opens a system. What tells such a stub from any other horizontal line
      * is its left leg and the number printed in its corner.
      *
-     * @param line     the ending line
-     * @param leftLeg  left leg, not null
-     * @param rightLeg right leg, perhaps null
-     * @param system   the containing system
+     * @param line   the ending line
+     * @param staffY ordinate of the staff first line, below the left end of the line
+     * @param system the containing system
      * @return true if an ending number is found
      */
     private boolean hasNumber (Line2D line,
-                               Filament leftLeg,
-                               Filament rightLeg,
+                               int staffY,
                                SystemInfo system)
     {
-        final Rectangle box = line.getBounds();
-        box.add(leftLeg.getBounds());
-
-        if (rightLeg != null) {
-            box.add(rightLeg.getBounds());
-        }
+        final Rectangle corner = new Rectangle(
+                (int) Math.rint(line.getX1()) - params.maxLegXGap,
+                (int) Math.rint(line.getY1()),
+                params.maxNumberShift + params.maxLegXGap,
+                staffY - (int) Math.rint(line.getY1()));
 
         for (Inter inter : system.getSig().inters(SentenceInter.class)) {
-            if (box.contains(inter.getBounds()) && isEndingNumber(((SentenceInter) inter)
-                    .getValue())) {
+            final Rectangle box = inter.getBounds();
+
+            if (corner.contains(box.x, box.y + (box.height / 2)) && isEndingNumber(
+                    ((SentenceInter) inter).getValue())) {
                 return true;
             }
         }
@@ -678,6 +686,14 @@ public class EndingsBuilder
                 0.2,
                 "Maximum abscissa shift between a leg and the barline it prolongs");
 
+        private final Scale.Fraction minGapFromStaffLow = new Scale.Fraction(
+                1.5,
+                "Minimum vertical gap between ending line and staff below, in any case");
+
+        private final Scale.Fraction maxNumberShift = new Scale.Fraction(
+                3.0,
+                "Maximum abscissa shift between the ending left end and its number");
+
         private final Scale.Fraction maxBoxGap = new Scale.Fraction(
                 0.25,
                 "Maximum hole in the horizontal joining the legs of a box");
@@ -698,6 +714,10 @@ public class EndingsBuilder
 
         final int maxLegBarShift;
 
+        final int minGapFromStaffLow;
+
+        final int maxNumberShift;
+
         Parameters (Scale scale)
         {
             super(scale);
@@ -705,6 +725,8 @@ public class EndingsBuilder
             maxBarShift = scale.toPixels(EndingBarRelation.getXGapMaximum(Profiles.STRICT));
             maxBoxGap = scale.toPixels(constants.maxBoxGap);
             maxLegBarShift = scale.toPixels(constants.maxLegBarShift);
+            minGapFromStaffLow = scale.toPixels(constants.minGapFromStaffLow);
+            maxNumberShift = scale.toPixels(constants.maxNumberShift);
         }
     }
 }
