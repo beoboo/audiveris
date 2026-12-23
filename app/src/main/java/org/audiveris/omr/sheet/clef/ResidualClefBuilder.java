@@ -241,7 +241,8 @@ public class ResidualClefBuilder
         }
 
         final int minPartWeight = scale.toPixels(constants.minPartWeight);
-        final int maxPartSide = scale.toPixels(constants.maxClefWidth);
+        final int maxPartWidth = scale.toPixels(constants.maxClefWidth);
+        final int maxPartHeight = scale.toPixels(constants.maxClefHeight);
         final List<Glyph> candidates = new ArrayList<>();
 
         // Weak claimant (if any) behind each candidate glyph that isn't genuinely unclaimed --
@@ -254,7 +255,7 @@ public class ResidualClefBuilder
             if (glyph.getWeight() < minPartWeight) {
                 continue; // Ignore pixel-level noise
             }
-            if ((gb.width > maxPartSide) || (gb.height > maxPartSide)) {
+            if ((gb.width > maxPartWidth) || (gb.height > maxPartHeight)) {
                 continue; // Not a plausible clef part (e.g. a staff-line remnant)
             }
 
@@ -376,7 +377,8 @@ public class ResidualClefBuilder
             Evaluation clefEval = null;
 
             for (Evaluation eval : evals) {
-                if (CANDIDATE_SHAPES.contains(eval.shape)) {
+                if (CANDIDATE_SHAPES.contains(eval.shape) && (box.height <= maxHeightOf(
+                        eval.shape))) {
                     clefEval = eval;
 
                     break;
@@ -422,6 +424,27 @@ public class ResidualClefBuilder
         }
 
         return recovered;
+    }
+
+    //-------------//
+    // maxHeightOf //
+    //-------------//
+    /**
+     * Report the maximum height of a residual clef of the provided shape.
+     * <p>
+     * A G clef is about twice as high as an F clef. With one limit for both, either the small
+     * G clef of a clef change is refused, or a group of notes as high as a G clef can be taken
+     * for an F clef (seen on a poor scan, with a grade of 0.6).
+     *
+     * @param shape the clef shape
+     * @return the maximum height, in pixels
+     */
+    private int maxHeightOf (Shape shape)
+    {
+        return switch (shape) {
+            case F_CLEF, F_CLEF_SMALL -> scale.toPixels(constants.maxFClefHeight);
+            default -> scale.toPixels(constants.maxClefHeight);
+        };
     }
 
     //------------------//
@@ -552,7 +575,14 @@ public class ResidualClefBuilder
                 "Minimum height for a residual clef candidate");
 
         private final Scale.Fraction maxClefHeight = new Scale.Fraction(
+                6.5,
+                "Maximum height for a residual clef candidate. A G clef is 7 interlines high"
+                        + " at full size. The small one of a clef change was measured between"
+                        + " 4.7 and 6.0 interlines (ratios 0.68 to 0.85) on three engravings,"
+                        + " so that a limit of 5.0 refused most of them.");
+
+        private final Scale.Fraction maxFClefHeight = new Scale.Fraction(
                 5.0,
-                "Maximum height for a residual clef candidate");
+                "Maximum height for a residual F clef candidate");
     }
 }
