@@ -553,7 +553,6 @@
         <type>eighth</type>
         <stem default-y="32">up</stem>
         <notehead>x</notehead>
-        <beam number="1">continue</beam>
       </note>
       <note default-x="142">
         <unpitched>
@@ -618,7 +617,6 @@
         <type>eighth</type>
         <stem default-y="32">up</stem>
         <notehead>x</notehead>
-        <beam number="1">continue</beam>
       </note>
       <note default-x="239">
         <unpitched>
@@ -828,7 +826,6 @@
         <type>eighth</type>
         <stem default-y="27">up</stem>
         <notehead>x</notehead>
-        <beam number="1">continue</beam>
       </note>
       <note default-x="88">
         <unpitched>
@@ -893,7 +890,6 @@
         <type>eighth</type>
         <stem default-y="27">up</stem>
         <notehead>x</notehead>
-        <beam number="1">continue</beam>
       </note>
       <note default-x="184">
         <unpitched>

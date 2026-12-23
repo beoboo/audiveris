@@ -2616,31 +2616,36 @@ public class PartwiseBuilder
                 }
 
                 // Beams?
-                int beamCounter = 0;
+                // They are written once per chord, on its first note. Other notes of the chord
+                // share its stem: a reader like Verovio rejects a beam that begins again on
+                // them ("Adding 'beam' to a 'chord'") and then loses notes of the chord.
+                if (isFirstInChord) {
+                    int beamCounter = 0;
 
-                for (AbstractBeamInter beam : chord.getBeams()) {
-                    Beam pmBeam = factory.createBeam();
-                    pmBeam.setNumber(1 + beamCounter++);
+                    for (AbstractBeamInter beam : chord.getBeams()) {
+                        Beam pmBeam = factory.createBeam();
+                        pmBeam.setNumber(1 + beamCounter++);
 
-                    if (beam.isHook()) {
-                        if (beam.getCenter().x > chord.getStem().getCenter().x) {
-                            pmBeam.setValue(BeamValue.FORWARD_HOOK);
+                        if (beam.isHook()) {
+                            if (beam.getCenter().x > chord.getStem().getCenter().x) {
+                                pmBeam.setValue(BeamValue.FORWARD_HOOK);
+                            } else {
+                                pmBeam.setValue(BeamValue.BACKWARD_HOOK);
+                            }
                         } else {
-                            pmBeam.setValue(BeamValue.BACKWARD_HOOK);
-                        }
-                    } else {
-                        List<AbstractChordInter> chords = beam.getChords();
+                            List<AbstractChordInter> chords = beam.getChords();
 
-                        if (chords.get(0) == chord) {
-                            pmBeam.setValue(BeamValue.BEGIN);
-                        } else if (chords.get(chords.size() - 1) == chord) {
-                            pmBeam.setValue(BeamValue.END);
-                        } else {
-                            pmBeam.setValue(BeamValue.CONTINUE);
+                            if (chords.get(0) == chord) {
+                                pmBeam.setValue(BeamValue.BEGIN);
+                            } else if (chords.get(chords.size() - 1) == chord) {
+                                pmBeam.setValue(BeamValue.END);
+                            } else {
+                                pmBeam.setValue(BeamValue.CONTINUE);
+                            }
                         }
+
+                        current.pmNote.getBeam().add(pmBeam);
                     }
-
-                    current.pmNote.getBeam().add(pmBeam);
                 }
 
                 // Fingering?

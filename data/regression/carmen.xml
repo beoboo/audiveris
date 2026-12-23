@@ -3167,7 +3167,6 @@
         <type>eighth</type>
         <stem default-y="-73">down</stem>
         <staff>1</staff>
-        <beam number="1">begin</beam>
       </note>
       <note default-x="158">
         <pitch>
@@ -3197,7 +3196,6 @@
         <type>eighth</type>
         <stem default-y="-70">down</stem>
         <staff>1</staff>
-        <beam number="1">end</beam>
       </note>
       <backup>
         <duration>24</duration>
