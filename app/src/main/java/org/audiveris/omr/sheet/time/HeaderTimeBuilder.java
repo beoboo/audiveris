@@ -61,6 +61,7 @@ import ij.process.ByteProcessor;
 
 import java.awt.Color;
 import java.awt.Rectangle;
+import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -739,12 +740,39 @@ public class HeaderTimeBuilder
                         inter.setStaff(staff);
                         bestMap.put(shape, inter);
                     }
+                } else if (halfShapes.contains(shape) && straddlesMidLine(glyph)) {
+                    // A digit of a numerator/denominator pair stays within its half of the staff.
+                    // A glyph which extends well on both sides of the staff middle line cannot
+                    // be such a digit (a small common time sign can look like a 6),
+                    // so let's go on with its next evaluations.
+                    continue;
                 } else {
                     // Without this break, a wholeshape could be picked up
                     // Even if there is a (non-wholeshape) better inter
                     break;
                 }
             }
+        }
+
+        /**
+         * Report whether the provided glyph extends on both sides of the staff middle line,
+         * by at least the minimum straddle on each side.
+         *
+         * @param glyph the glyph to check
+         * @return true if so
+         */
+        private boolean straddlesMidLine (Glyph glyph)
+        {
+            final Rectangle box = glyph.getBounds();
+            final double x = box.getCenterX();
+            final double topPitch = staff.pitchPositionOf(new Point2D.Double(x, box.y));
+            final double bottomPitch = staff.pitchPositionOf(
+                    new Point2D.Double(x, (box.y + box.height) - 1));
+
+            // A pitch unit is half an interline
+            final double minPitch = 2 * params.minWholeStraddle;
+
+            return (topPitch <= -minPitch) && (bottomPitch >= minPitch);
         }
 
         @Override

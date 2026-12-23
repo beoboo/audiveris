@@ -443,6 +443,10 @@ public abstract class TimeBuilder
         private final Scale.Fraction maxInnerSpace = new Scale.Fraction(
                 0.5,
                 "Maximum inner space within time signature");
+
+        private final Scale.Fraction minWholeStraddle = new Scale.Fraction(
+                0.5,
+                "Minimum extension on both sides of staff middle line to rule out a half digit");
     }
 
     //------------//
@@ -486,6 +490,9 @@ public abstract class TimeBuilder
 
         final int maxSpaceCumul;
 
+        /** Minimum extension on each side of staff middle line, as an interline fraction. */
+        final double minWholeStraddle;
+
         /**
          * @param scale
          * @param staffSpecific
@@ -494,6 +501,7 @@ public abstract class TimeBuilder
                     int staffSpecific)
         {
             maxEvalRank = constants.maxEvalRank.getValue();
+            minWholeStraddle = constants.minWholeStraddle.getValue();
 
             {
                 // Use sheet large interline scale
