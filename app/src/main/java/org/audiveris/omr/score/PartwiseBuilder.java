@@ -933,6 +933,33 @@ public class PartwiseBuilder
         return null;
     }
 
+    //--------------------//
+    // getWholeRestOffset //
+    //--------------------//
+    /**
+     * Report the abscissa offset, within its measure, of a rest that fills the measure.
+     * <p>
+     * The clefs located before this offset are written before the rest, and the others after
+     * it. A clef change announced at the end of the bar does not apply to the rest: written
+     * before it, a reader would use it to place the rest, whose display pitch was computed
+     * with the clef in effect, and draw the rest far outside the staff.
+     *
+     * @param chord   the chord of the whole rest
+     * @param measure the containing measure
+     * @return the abscissa offset since measure start
+     */
+    private int getWholeRestOffset (AbstractChordInter chord,
+                                    Measure measure)
+    {
+        final Point center = measure.isDummy() ? null : chord.getCenter();
+
+        if (center == null) {
+            return measure.getWidth(); // No location: any clef of the staff comes first
+        }
+
+        return (int) Math.rint(measure.getStack().getXOffset(center, chord.getTopStaff()));
+    }
+
     //---------//
     // getWork // No longer used
     //---------//
@@ -2144,7 +2171,7 @@ public class PartwiseBuilder
                 if (voice.isMeasureRest()) {
                     // Delegate to the chord children directly
                     AbstractChordInter chord = voice.getWholeChord();
-                    clefIters.push(measure.getWidth(), chord.getTopStaff());
+                    clefIters.push(getWholeRestOffset(chord, measure), chord.getTopStaff());
                     wedgeIters.push(chord.getTimeOffset());
                     processChord(chord);
 
