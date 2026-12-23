@@ -1686,12 +1686,6 @@
         <staff>1</staff>
         <beam number="1">begin</beam>
       </note>
-      <direction placement="above">
-        <direction-type>
-          <octave-shift type="down" number="1" size="8" default-y="21"></octave-shift>
-        </direction-type>
-        <staff>1</staff>
-      </direction>
       <note default-x="145">
         <pitch>
           <step>C</step>

@@ -478,14 +478,14 @@ public class PartwiseBuilder
             final Set<Relation> rels = sig.getRelations(chord, OctaveShiftChordRelation.class);
 
             for (Relation rel : rels) {
-                final OctaveShiftChordRelation oscRel = (OctaveShiftChordRelation) rel;
+                // Insert octave-shift element?
+                // A shift over a single chord starts and stops on it, with just one relation
+                final OctaveShiftInter os = (OctaveShiftInter) sig.getOppositeInter(chord, rel);
 
-                if (oscRel.getSide() != side) {
+                if (os.getChord(side) != chord) {
                     continue;
                 }
 
-                // Insert octave-shift element?
-                final OctaveShiftInter os = (OctaveShiftInter) sig.getOppositeInter(chord, rel);
                 OctaveShift octaveShift = null;
                 if (side == RIGHT) {
                     if (os.getExtension(RIGHT) == null) {

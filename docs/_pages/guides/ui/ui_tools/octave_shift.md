@@ -63,7 +63,11 @@ Notice also the other shift located on the lower staff of the second system, or 
 As of this writing, automatic recognition of octave shifts by the Audiveris engine is very limited:
 - The starting glyph (`8`, `15` or `22`) could be recognized,
 - Potential suffixes much less easily,
-- The dotted line and hook cannot be recognized by the current engine.
+- The line is recognized only when made of dashes or dots, on the right of the starting glyph:
+the shift then runs to the end of this line.
+- A starting glyph with no such line is ignored (it could be a measure number as well),
+and so is a shift drawn with a wavy line.
+- The hook is not recognized.
 
 Instead, we have chosen to develop friendly means to let the user manually create and edit
 even complex octave shifts.

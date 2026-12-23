@@ -62,8 +62,11 @@ staff indicates its kind (``ALTA`` if above the related staff, ``BASSA`` if belo
 
 A multi-line (logical) shift is implemented as a vertical sequence of several (physical) shifts.
 
-The OMR engine may recognize just the value portion of an octave shift, but it is then rather
-easy for the end-user to edit the line portion. 
+The OMR engine recognizes an octave shift when its number value is followed by a line of dashes
+or dots: the shift then runs to the end of that line.  
+A number with no such line is not taken as an octave shift, because nothing tells it from a
+measure number or from a number within a text.
+Such a shift, like a shift drawn with a wavy line, has to be entered manually.
 
 ## Editing
 

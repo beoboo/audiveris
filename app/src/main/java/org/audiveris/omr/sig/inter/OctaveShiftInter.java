@@ -26,11 +26,13 @@ import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.StaffManager;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.symbol.DashedLineFinder;
 import org.audiveris.omr.sheet.ui.ObjectEditor.Handle;
 import org.audiveris.omr.sheet.ui.ObjectUIModel;
 import org.audiveris.omr.sheet.ui.StubsController;
@@ -418,13 +420,25 @@ public class OctaveShiftInter
     //----------//
     /**
      * Report the chord, if any, embraced on the specified side.
+     * <p>
+     * A shift that embraces a single chord has just one relation to it, since there can be only
+     * one relation of a given class between two inters.
+     * This chord is then the first and the last one.
      *
      * @param side the desired side
      * @return the connected chord on this side, if any
      */
     public AbstractChordInter getChord (HorizontalSide side)
     {
-        final OctaveShiftChordRelation rel = getChordRelation(side);
+        Relation rel = getChordRelation(side);
+
+        if (rel == null) {
+            final Set<Relation> rels = sig.getRelations(this, OctaveShiftChordRelation.class);
+
+            if (rels.size() == 1) {
+                rel = rels.iterator().next();
+            }
+        }
 
         if (rel != null) {
             return (AbstractChordInter) sig.getOppositeInter(this, rel);
@@ -874,7 +888,10 @@ public class OctaveShiftInter
     /**
      * (Try to) create an instance of OctaveShiftInter.
      * <p>
-     * TODO: this is a VERY PRELIMINARY implementation!
+     * The number must be followed by a dashed line, which gives the extent of the shift.
+     * A number with no line is not accepted: nothing tells it from a measure number (like a "15"
+     * printed above the start of a system) or from a number within a sentence (like the "8" in
+     * "Reprise 8va"), and nothing says where the shift would stop.
      *
      * @param glyph        the underlying glyph (just the value part, with no dash part)
      * @param shape        OTTAVA, QUINDICESIMA or VENTIDUESIMA
@@ -897,12 +914,23 @@ public class OctaveShiftInter
             return null;
         }
 
-        //TODO: Can we check for presence of a long dashed line???
-        //
+        // The number is followed by a dashed line
+        final Sheet sheet = staff.getSystem().getSheet();
+        final Scale scale = sheet.getScale();
+        final Rectangle dashes = DashedLineFinder.find(
+                sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF),
+                glyph.getBounds(),
+                staff.getAbscissa(RIGHT) + scale.toPixels(constants.maxLineBeyondStaff),
+                scale);
+
+        if (dashes == null) {
+            logger.debug("No dashed line after {} {}", shape, glyph);
+
+            return null;
+        }
+
         final OctaveShiftInter os = new OctaveShiftInter(glyph, shape, null, grade);
-        final Scale scale = staff.getSystem().getSheet().getScale();
-        final int lineLg = scale.toPixels(DEFAULT_LINE_LENGTH);
-        os.line = new Line2D.Double(center, new Point(center.x + lineLg, center.y));
+        os.line = new Line2D.Double(center, new Point(dashes.x + dashes.width, center.y));
         os.setStaff(staff);
 
         return os;
@@ -919,6 +947,10 @@ public class OctaveShiftInter
         private final Scale.Fraction minGapFromStaff = new Scale.Fraction(
                 2.0,
                 "Minimum vertical gap from upper or lower staff");
+
+        private final Scale.Fraction maxLineBeyondStaff = new Scale.Fraction(
+                1.0,
+                "Maximum abscissa of the dashed line end beyond the staff right side");
     }
 
     //--------//
