@@ -247,6 +247,9 @@ public class NoteHeadsBuilder
     /** Collector for seed-based heads. */
     private final HeadSeedTally tally;
 
+    /** Stem-less head candidates of the system, too weak on their own. */
+    private final List<HeadInter> weakStemLess = new ArrayList<>();
+
     /** Max template half width. */
     private final int templateHalf;
 
@@ -455,6 +458,10 @@ public class NoteHeadsBuilder
             }
         }
 
+        // Weak stem-less heads backed by a good one
+        watch.start("Weak stem-less heads");
+        backWeakStemLessHeads(family);
+
         // Purge small beams defeated by good heads
         watch.start("Purging beams");
         purgeSmallBeams();
@@ -465,6 +472,143 @@ public class NoteHeadsBuilder
 
         logger.debug("S#{} seeds {}", system.getId(), seedsPerf);
         logger.debug("    range {}", rangePerf);
+    }
+
+    //-----------------------//
+    // backWeakStemLessHeads //
+    //-----------------------//
+    /**
+     * Accept the weak stem-less head candidates which are vertically aligned with a good
+     * stem-less head of the system.
+     * <p>
+     * A head with a stem can be weak, the stem will support it. A stem-less head (whole note,
+     * breve) has nothing of the kind, so it must be good on its own, and a candidate below the
+     * minimum contextual grade is normally discarded at once.
+     * This loses whole notes whose match is degraded by what they touch: the next head in a chord
+     * of whole notes, or the ledger which crosses the head.
+     * But such notes do not come alone: the notes of a chord are stacked, and the whole notes
+     * which begin a measure in other staves are vertically aligned with them.
+     * So, a weak candidate is accepted when it stands right above or below a good stem-less head,
+     * or a candidate accepted before it.
+     *
+     * @param family the sheet music family
+     */
+    private void backWeakStemLessHeads (MusicFamily family)
+    {
+        if (weakStemLess.isEmpty()) {
+            return;
+        }
+
+        final List<HeadInter> goods = new ArrayList<>();
+
+        for (Inter inter : sig.inters(HeadInter.class)) {
+            if (ShapeSet.StemLessHeads.contains(inter.getShape()) && (inter
+                    .getGrade() >= Grades.minContextualGrade)) {
+                goods.add((HeadInter) inter);
+            }
+        }
+
+        final List<HeadInter> backed = selectBackedHeads(
+                weakStemLess,
+                goods,
+                scale.toPixels(constants.maxStemLessAlignDx));
+        weakStemLess.clear();
+
+        for (HeadInter head : backed) {
+            final Staff staff = head.getStaff();
+            final Template template = TemplateFactory.getInstance().getCatalog(
+                    family,
+                    staff.getHeadPointSize()).getTemplate(head.getShape());
+            final Glyph glyph = head.retrieveGlyph(template, image);
+
+            if ((glyph == null) || (head.getBounds().height < (template.getSlimBounds().height
+                    * constants.minInkHeight.getValue()))) {
+                continue;
+            }
+
+            sig.addVertex(head);
+            head.increase(constants.alignedStemLessBoost.getValue());
+            staff.addNote(head);
+
+            // Any other candidate on the same ink is a competitor
+            for (Inter inter : sig.inters(HeadInter.class)) {
+                if ((inter != head) && (inter.getStaff() == staff) && inter.getBounds().intersects(
+                        head.getBounds()) && head.overlaps(inter)) {
+                    sig.insertExclusion(head, inter, Exclusion.ExclusionCause.OVERLAP);
+                }
+            }
+
+            logger.debug("Weak stem-less head backed: {}", head);
+        }
+    }
+
+    //-------------------//
+    // selectBackedHeads //
+    //-------------------//
+    /**
+     * Among the provided weak stem-less candidates, select the ones which are vertically
+     * aligned with a good stem-less head, or with a candidate selected before them.
+     * <p>
+     * A candidate which overlaps a good head, or a better candidate already selected, is just
+     * another reading of the same ink and is dropped.
+     *
+     * @param weaks the weak candidates
+     * @param goods the good stem-less heads
+     * @param maxDx maximum abscissa difference between the centers of aligned heads
+     * @return the selected candidates, best first
+     */
+    static List<HeadInter> selectBackedHeads (List<HeadInter> weaks,
+                                              List<HeadInter> goods,
+                                              int maxDx)
+    {
+        final List<HeadInter> selected = new ArrayList<>();
+
+        if (goods.isEmpty()) {
+            return selected;
+        }
+
+        final List<HeadInter> anchors = new ArrayList<>(goods);
+        final List<HeadInter> candidates = new ArrayList<>(weaks);
+        Collections.sort(candidates, Inters.byReverseGrade);
+
+        boolean progress;
+
+        do {
+            progress = false;
+
+            for (Iterator<HeadInter> it = candidates.iterator(); it.hasNext();) {
+                final HeadInter weak = it.next();
+                final Rectangle box = weak.getBounds();
+                final double x = box.getCenterX();
+                boolean sameInk = false;
+                boolean aligned = false;
+
+                for (HeadInter anchor : anchors) {
+                    final Rectangle anchorBox = anchor.getBounds();
+
+                    if (anchorBox.intersects(box) && weak.overlaps(anchor)) {
+                        sameInk = true;
+
+                        break;
+                    }
+
+                    if (Math.abs(anchorBox.getCenterX() - x) <= maxDx) {
+                        aligned = true;
+                    }
+                }
+
+                if (sameInk) {
+                    it.remove();
+                } else if (aligned) {
+                    it.remove();
+                    selected.add(weak);
+                    anchors.add(weak);
+                    progress = true;
+                }
+            }
+        } while (progress);
+
+        return selected;
     }
 
     //-------------------------//
@@ -1785,6 +1929,18 @@ public class NoteHeadsBuilder
                 0, // Was 0.38,
                 "How much do we boost stem-less heads (always isolated)");
 
+        private final Constant.Ratio minWeakStemLessGrade = new Constant.Ratio(
+                0.3,
+                "Minimum grade for a weak stem-less head to be backed by an aligned good one");
+
+        private final Scale.Fraction maxStemLessAlignDx = new Scale.Fraction(
+                0.4,
+                "Maximum abscissa shift between vertically aligned stem-less heads");
+
+        private final Constant.Ratio alignedStemLessBoost = new Constant.Ratio(
+                0.5,
+                "How much do we boost a weak stem-less head aligned with a good one");
+
         private final Constant.Ratio minInkHeight = new Constant.Ratio(
                 0.75,
                 "Least of a template's height a head's own ink may stand");
@@ -2746,8 +2902,21 @@ public class NoteHeadsBuilder
                             }
                         }
 
-                        // Weak stemless heads can be discarded immediately
+                        // Weak stemless heads can be discarded immediately,
+                        // or kept aside when not too weak, see backWeakStemLessHeads()
                         if (isWeakStemLessHead(shape, bestLoc)) {
+                            final HeadInter weak = createInter(
+                                    bestLoc,
+                                    MIDDLE_LEFT,
+                                    shape,
+                                    line.getStaff(),
+                                    pitch);
+
+                            if ((weak != null) && (weak.getGrade() >= constants.minWeakStemLessGrade
+                                    .getValue())) {
+                                weakStemLess.add(weak);
+                            }
+
                             continue;
                         }
 
