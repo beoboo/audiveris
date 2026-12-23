@@ -32,6 +32,7 @@ import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.GlyphLink;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
@@ -207,12 +208,13 @@ public class SymbolsBuilder
             return;
         }
 
-        final Evaluation[] evals = classifier.evaluate(
-                glyph,
-                system,
-                constants.maxEvaluationCount.getValue(),
-                Grades.symbolMinGrade,
-                EnumSet.of(Classifier.Condition.CHECKED));
+        final Evaluation[] evals = poolClefSizes(
+                classifier.evaluate(
+                        glyph,
+                        system,
+                        constants.maxEvaluationCount.getValue(),
+                        Grades.symbolMinGrade,
+                        EnumSet.of(Classifier.Condition.CHECKED)));
 
         // Create one interpretation for each acceptable evaluation
         final SIGraph sig = system.getSig();
@@ -234,6 +236,77 @@ public class SymbolsBuilder
                 logger.warn(ct.trans("error.in.glyph.evaluation", ex), ex);
             }
         }
+    }
+
+    //---------------//
+    // poolClefSizes //
+    //---------------//
+    /**
+     * Pool the grades the classifier gave to the two sizes of the same clef.
+     * <p>
+     * G_CLEF and G_CLEF_SMALL (and F_CLEF and F_CLEF_SMALL) are one and the same clef for the
+     * music, they differ only in drawn size. On a clef change printed at an intermediate size, the
+     * classifier may split its confidence between the two (observed: G_CLEF_SMALL 0.50 and
+     * G_CLEF 0.34 on the same glyph). Kept as two competing interpretations, neither reaches
+     * {@link Grades#minContextualGrade} and the clef change is lost, although the classifier is
+     * confident (0.84) that the glyph is a treble clef.
+     * <p>
+     * So, when both sizes of a clef are found among the evaluations, the better one receives the
+     * sum of both grades and the other one is dropped.
+     *
+     * @param evals the evaluations for a glyph, by decreasing grade
+     * @return the evaluations, with at most one size per clef
+     */
+    static Evaluation[] poolClefSizes (Evaluation[] evals)
+    {
+        final List<Evaluation> kept = new ArrayList<>(evals.length);
+
+        for (Evaluation eval : evals) {
+            final Shape twin = clefSizeTwin(eval.shape);
+            Evaluation pooled = null;
+
+            if (twin != null) {
+                for (Evaluation k : kept) {
+                    if (k.shape == twin) {
+                        pooled = k;
+
+                        break;
+                    }
+                }
+            }
+
+            if (pooled != null) {
+                pooled.grade = Math.min(1.0, pooled.grade + eval.grade);
+            } else {
+                kept.add(eval);
+            }
+        }
+
+        return kept.toArray(new Evaluation[0]);
+    }
+
+    //--------------//
+    // clefSizeTwin //
+    //--------------//
+    /**
+     * Report the shape of the same clef in the other size, if any.
+     *
+     * @param shape the shape to check
+     * @return the twin shape, or null
+     */
+    private static Shape clefSizeTwin (Shape shape)
+    {
+        if (shape == null) {
+            return null;
+        }
+
+        return switch (shape) {
+            case G_CLEF -> Shape.G_CLEF_SMALL;
+            case G_CLEF_SMALL -> Shape.G_CLEF;
+            case F_CLEF -> Shape.F_CLEF_SMALL;
+            case F_CLEF_SMALL -> Shape.F_CLEF;
+            default -> null;
+        };
     }
 
     //------------------//
