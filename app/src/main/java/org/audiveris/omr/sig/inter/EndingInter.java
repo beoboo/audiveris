@@ -590,6 +590,22 @@ public class EndingInter
             rightRel.setInOutGaps(rightDist, 0, profile);
 
             links.add(new Link(rightBar, rightRel, true));
+        } else if (rightLeg == null) {
+            // An open ending which stops within a measure is discontinued at the end of this
+            // measure (without a right bar, the ending would be exported as never ending)
+            final Measure measure = staff.getPart().getMeasureAt(
+                    PointUtil.rounded(line.getP2()),
+                    staff);
+            final PartBarline partLine = (measure != null) ? measure.getRightPartBarline() : null;
+            final StaffBarlineInter bar = (partLine != null) ? partLine.getStaffBarline(
+                    staff.getPart(),
+                    staff) : null;
+
+            if (bar != null) {
+                final EndingBarRelation rightRel = new EndingBarRelation(RIGHT);
+                rightRel.setInOutGaps(0, 0, profile);
+                links.add(new Link(bar, rightRel, true));
+            }
         }
 
         return links;

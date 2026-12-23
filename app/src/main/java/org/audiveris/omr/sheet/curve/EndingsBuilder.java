@@ -65,6 +65,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Class <code>EndingsBuilder</code> retrieves the endings out of segments found in sheet
@@ -80,6 +81,13 @@ public class EndingsBuilder
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(EndingsBuilder.class);
+
+    /**
+     * One digit or several, each perhaps followed by a dot.
+     * Two digits in a row would be a bar number.
+     */
+    private static final Pattern ENDING_NUMBER = Pattern.compile(
+            "[1-9](\\.[ ,\\-\u2013&]*[1-9]|[ ,\\-\u2013&]+[1-9])*\\.?");
 
     //~ Instance fields ----------------------------------------------------------------------------
 
@@ -243,11 +251,8 @@ public class EndingsBuilder
                 ? constants.minFirstMeasureRatio
                 : constants.minMeasureRatio;
 
-        if (length < (measure.getWidth() * minRatio.getValue())) {
-            logger.debug("Ending {} too short compared with related {}", segment, measure);
-
-            return null;
-        }
+        // (this is waived, further down, for a bracket with a left leg and its number)
+        final boolean shortForMeasure = length < (measure.getWidth() * minRatio.getValue());
 
         final GradeImpacts segImp = segment.getImpacts();
         final double straight = segImp.getGrade() / segImp.getIntrinsicRatio();
@@ -270,7 +275,18 @@ public class EndingsBuilder
         final int rightStaffY = staff.getFirstLine().yAt(rightPt.x);
         final Filament rightLeg = lookupLeg(seg, rightPt, rightStaffY, system);
 
-        if (closeToStaff && !prolongsBarline(leftLeg, staff) && !prolongsBarline(rightLeg, staff)) {
+        // A bracket with a left leg and its number is an ending, whatever its length and height
+        final boolean numbered = (leftLeg != null) && hasNumber(line, leftLeg, rightLeg, system);
+
+        if (shortForMeasure && !numbered) {
+            logger.debug("Ending {} too short compared with related {}", segment, measure);
+
+            return null;
+        }
+
+        if (closeToStaff && !numbered && !prolongsBarline(leftLeg, staff) && !prolongsBarline(
+                rightLeg,
+                staff)) {
             logger.debug("Ending {} too close to staff#{}", segment, staff.getId());
 
             return null;
@@ -471,6 +487,60 @@ public class EndingsBuilder
                 sentence.setRole(TextRole.EndingText);
             }
         }
+    }
+
+    //-----------//
+    // hasNumber //
+    //-----------//
+    /**
+     * Report whether an ending number is printed within the bracket made of the provided line
+     * and legs.
+     * <p>
+     * The last ending of a series is often drawn open and much shorter than its measure,
+     * especially when it opens a system. What tells such a stub from any other horizontal line
+     * is its left leg and the number printed in its corner.
+     *
+     * @param line     the ending line
+     * @param leftLeg  left leg, not null
+     * @param rightLeg right leg, perhaps null
+     * @param system   the containing system
+     * @return true if an ending number is found
+     */
+    private boolean hasNumber (Line2D line,
+                               Filament leftLeg,
+                               Filament rightLeg,
+                               SystemInfo system)
+    {
+        final Rectangle box = line.getBounds();
+        box.add(leftLeg.getBounds());
+
+        if (rightLeg != null) {
+            box.add(rightLeg.getBounds());
+        }
+
+        for (Inter inter : system.getSig().inters(SentenceInter.class)) {
+            if (box.contains(inter.getBounds()) && isEndingNumber(((SentenceInter) inter)
+                    .getValue())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //----------------//
+    // isEndingNumber //
+    //----------------//
+    /**
+     * Report whether the provided text is the number clause of an ending, such as "1.", "2",
+     * "1.-3." or "1, 2.".
+     *
+     * @param text the text to check, perhaps null
+     * @return true if so
+     */
+    static boolean isEndingNumber (String text)
+    {
+        return (text != null) && ENDING_NUMBER.matcher(text.trim()).matches();
     }
 
     //-----------------//

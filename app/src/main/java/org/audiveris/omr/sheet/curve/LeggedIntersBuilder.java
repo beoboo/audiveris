@@ -220,8 +220,12 @@ public abstract class LeggedIntersBuilder
                 sheet.getFilamentIndex(),
                 VERTICAL,
                 StraightFilament.class);
+        // A leg is drawn with the pen of its line, which can be much thicker than a stem
         factory.setMaxThickness(
-                (int) Math.ceil(sheet.getScale().getMaxStem() * constants.stemRatio.getValue()));
+                Math.max(
+                        (int) Math.ceil(
+                                sheet.getScale().getMaxStem() * constants.stemRatio.getValue()),
+                        scale.toPixels(constants.maxLegThickness)));
         factory.setMaxOverlapDeltaPos(constants.maxOverlapDeltaPos);
         factory.setMaxOverlapSpace(constants.maxOverlapSpace);
         factory.setMaxCoordGap(constants.maxCoordGap);
@@ -278,6 +282,10 @@ public abstract class LeggedIntersBuilder
         private final Constant.Ratio stemRatio = new Constant.Ratio(
                 1.4,
                 "Maximum leg thickness as ratio of stem thickness");
+
+        private final Scale.Fraction maxLegThickness = new Scale.Fraction(
+                0.2,
+                "Maximum leg thickness, whatever the stem thickness");
 
         private final Scale.LineFraction maxOverlapDeltaPos = new Scale.LineFraction(
                 1.0,
