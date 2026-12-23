@@ -1769,6 +1769,68 @@ public class BarsRetriever
         }
     }
 
+    //----------------------//
+    // isToppedByEndingLine //
+    //----------------------//
+    /**
+     * Report whether the provided peak, which goes too high above its staff, is a barline
+     * prolonged by the leg of an ending.
+     * <p>
+     * Some engravers (LilyPond for one) draw the leg of an ending right on the barline below.
+     * Leg and barline then make a single vertical filament, too high for a plain barline.
+     * What tells it from a long stem is what sits on its top end: the line of the ending, which
+     * is long, horizontal and thin, where a stem would end on a head or on a (thick) beam.
+     * <p>
+     * The line is searched among the sections, vertical as well as horizontal, found at the top
+     * end of the filament: a wide and flat one is what we are looking for.
+     *
+     * @param peak the peak to check, known to extend above the staff
+     * @return true if the filament top end touches a long thin horizontal line
+     */
+    private boolean isToppedByEndingLine (StaffPeak peak)
+    {
+        final Rectangle box = peak.getFilament().getBounds();
+        final int margin = params.endingLineMargin;
+        final Rectangle roi = new Rectangle(
+                box.x - margin,
+                box.y - params.maxEndingLineThickness - margin,
+                box.width + (2 * margin),
+                (2 * params.maxEndingLineThickness) + (2 * margin));
+        peak.getFilament().addAttachment("eLine", roi);
+
+        final Set<Section> sections = sheet.getLagManager().getLag(Lags.HLAG).intersectedSections(
+                roi);
+        sections.addAll(sheet.getLagManager().getLag(Lags.VLAG).intersectedSections(roi));
+
+        for (Section section : sections) {
+            final Rectangle sBox = section.getBounds();
+
+            if ((sBox.height > params.maxEndingLineThickness)
+                    || (sBox.width < params.minEndingLineLength)) {
+                continue;
+            }
+
+            // A line of some staff above is no ending
+            final Point center = GeoUtil.center(sBox);
+            boolean inStaff = false;
+
+            for (Staff staff : staffManager.getStaves()) {
+                if ((center.y >= (staff.getFirstLine().yAt(center.x) - margin))
+                        && (center.y <= (staff.getLastLine().yAt(center.x) + margin))) {
+                    inStaff = true;
+
+                    break;
+                }
+            }
+
+            if (!inStaff) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //-------------//
     // isConnected //
     //-------------//
@@ -2242,6 +2304,9 @@ public class BarsRetriever
      * <p>
      * This purge apply only to peaks on right of start column, since brackets and braces, as
      * well as the start column itself, can extend past top/bottom staves.
+     * <p>
+     * A barline can also be prolonged above the top staff by the leg of an ending, when the leg is
+     * drawn right on the barline, see {@link #isToppedByEndingLine(StaffPeak)}.
      */
     private void purgeExtendingPeaks ()
     {
@@ -2262,6 +2327,12 @@ public class BarsRetriever
                     double ext = extensionOf(peak, side);
 
                     if (ext > params.maxBarExtension) {
+                        if ((side == TOP) && isToppedByEndingLine(peak)) {
+                            logger.debug("Staff#{} {} prolonged by an ending leg", staff.getId(), peak);
+
+                            continue;
+                        }
+
                         if (peak.isVip()) {
                             logger.info("VIP removed {} long {}", side, peak);
                         }
@@ -2666,6 +2737,18 @@ public class BarsRetriever
                 1.0,
                 "Maximum extension for a barline above or below staff line");
 
+        private final Scale.Fraction minEndingLineLength = new Scale.Fraction(
+                4.0,
+                "Minimum length of the ending line found on top of a barline prolonged by a leg");
+
+        private final Scale.Fraction maxEndingLineThickness = new Scale.Fraction(
+                0.25,
+                "Maximum thickness of the ending line found on top of a barline prolonged by a leg");
+
+        private final Scale.Fraction endingLineMargin = new Scale.Fraction(
+                0.15,
+                "Margin around the top of a barline when looking for an ending line");
+
         private final Scale.Fraction maxLinesLeftToStartBar = new Scale.Fraction(
                 0.15,
                 "Maximum dx between left end of staff lines and start bar");
@@ -2792,6 +2875,12 @@ public class BarsRetriever
 
         final double maxBarExtension;
 
+        final int minEndingLineLength;
+
+        final int maxEndingLineThickness;
+
+        final int endingLineMargin;
+
         final int maxLinesLeftToStartBar;
 
         final int maxDoubleBarGap;
@@ -2850,6 +2939,9 @@ public class BarsRetriever
             largeSystemStaffCount = constants.largeSystemStaffCount.getValue();
             minNormedDeltaWidth = constants.minThinThickDelta.getValue();
             maxBarExtension = scale.toPixels(constants.maxBarExtension);
+            minEndingLineLength = scale.toPixels(constants.minEndingLineLength);
+            maxEndingLineThickness = scale.toPixels(constants.maxEndingLineThickness);
+            endingLineMargin = scale.toPixels(constants.endingLineMargin);
             maxLinesLeftToStartBar = scale.toPixels(constants.maxLinesLeftToStartBar);
             maxDoubleBarGap = scale.toPixels(constants.maxDoubleBarGap);
             minMeasureWidth = scale.toPixels(constants.minMeasureWidth);

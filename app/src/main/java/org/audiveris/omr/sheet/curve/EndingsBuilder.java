@@ -39,6 +39,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.EndingInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
@@ -225,12 +226,10 @@ public class EndingsBuilder
         }
 
         // Check minimum vertical gap with staff below
+        // (this is waived, further down, if a leg prolongs a barline of the staff)
         final Point center = segment.getCenter();
         final double yGap = staff.distanceTo(center);
-
-        if (yGap < params.minGapFromStaff) {
-            return null;
-        }
+        final boolean closeToStaff = yGap < params.minGapFromStaff;
 
         // Check with related measure length
         final Measure measure = staff.getPart().getMeasureAt(center, staff);
@@ -270,6 +269,12 @@ public class EndingsBuilder
         final Point rightPt = seg.getEnd(false);
         final int rightStaffY = staff.getFirstLine().yAt(rightPt.x);
         final Filament rightLeg = lookupLeg(seg, rightPt, rightStaffY, system);
+
+        if (closeToStaff && !prolongsBarline(leftLeg, staff) && !prolongsBarline(rightLeg, staff)) {
+            logger.debug("Ending {} too close to staff#{}", segment, staff.getId());
+
+            return null;
+        }
 
         if (closesBox(seg, leftLeg, rightLeg, leftStaffY, system)) {
             logger.debug("Ending {} is a side of a box", segment);
@@ -468,6 +473,48 @@ public class EndingsBuilder
         }
     }
 
+    //-----------------//
+    // prolongsBarline //
+    //-----------------//
+    /**
+     * Report whether the provided leg comes down onto a barline of the staff.
+     * <p>
+     * Some engravers (LilyPond for one) draw the leg of an ending right on the barline below,
+     * and the ending line rather close to the staff. A leg which reaches the staff exactly where
+     * a barline stands is the best evidence for an ending, whatever its distance to the staff.
+     *
+     * @param leg   the leg to check, perhaps null
+     * @param staff the staff below the ending
+     * @return true if so
+     */
+    private boolean prolongsBarline (Filament leg,
+                                     Staff staff)
+    {
+        if (leg == null) {
+            return false;
+        }
+
+        final Point2D legEnd = leg.getStopPoint();
+        final int staffY = staff.getFirstLine().yAt((int) Math.rint(legEnd.getX()));
+
+        if ((staffY - legEnd.getY()) > params.maxLegYGap) {
+            return false; // The leg does not reach the staff
+        }
+
+        for (Inter inter : staff.getSystem().getSig().inters(BarlineInter.class)) {
+            if (inter.getStaff() == staff) {
+                final Rectangle barBox = inter.getBounds();
+
+                if ((legEnd.getX() >= (barBox.x - params.maxLegBarShift))
+                        && (legEnd.getX() <= (barBox.x + barBox.width + params.maxLegBarShift))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     //----------------//
     // processSegment //
     //----------------//
@@ -557,6 +604,10 @@ public class EndingsBuilder
                 0.6,
                 "Minimum ending length as ratio of related measure length, for first in system");
 
+        private final Scale.Fraction maxLegBarShift = new Scale.Fraction(
+                0.2,
+                "Maximum abscissa shift between a leg and the barline it prolongs");
+
         private final Scale.Fraction maxBoxGap = new Scale.Fraction(
                 0.25,
                 "Maximum hole in the horizontal joining the legs of a box");
@@ -575,12 +626,15 @@ public class EndingsBuilder
 
         final int maxBoxGap;
 
+        final int maxLegBarShift;
+
         Parameters (Scale scale)
         {
             super(scale);
 
             maxBarShift = scale.toPixels(EndingBarRelation.getXGapMaximum(Profiles.STRICT));
             maxBoxGap = scale.toPixels(constants.maxBoxGap);
+            maxLegBarShift = scale.toPixels(constants.maxLegBarShift);
         }
     }
 }
