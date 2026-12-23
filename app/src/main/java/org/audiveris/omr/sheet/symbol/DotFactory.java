@@ -62,10 +62,12 @@ import org.slf4j.LoggerFactory;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Class <code>DotFactory</code> is a companion of {@link InterFactory}, dedicated to the
@@ -597,7 +599,23 @@ public class DotFactory
      */
     public void lateDotChecks ()
     {
-        Collections.sort(dots, Dot.byAbscissa);
+        // Dots are browsed column by column and, within a column, from top to bottom.
+        // A dot takes the first head that is still free, so the dots of a chord must come in
+        // a fixed order: with the lower dot first, it could take the head of the upper dot,
+        // which is then left with no head.
+        // For the same reason, the dots too weak to stand on their own come after all the
+        // others: a speck next to a chord must not take a head before the dots of the chord.
+        final int maxColumnDx = system.getSheet().getScale().toPixels(constants.maxColumnDx);
+        final List<Dot> sorted = sortedByColumn(dots, Dot::getBounds, maxColumnDx);
+        dots.clear();
+
+        for (boolean strong : new boolean[] { true, false }) {
+            for (Dot dot : sorted) {
+                if (isStrong(dot) == strong) {
+                    dots.add(dot);
+                }
+            }
+        }
 
         // Run all late checks
         lateAugmentationChecks(); // Note-Dot and Note-Dot-Dot configurations
@@ -660,6 +678,79 @@ public class DotFactory
         checkStackRepeats();
     }
 
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //----------//
+    // isStrong //
+    //----------//
+    /**
+     * Report whether the dot candidate is good enough to be kept with no support.
+     *
+     * @param dot the dot candidate
+     * @return true if so
+     */
+    private static boolean isStrong (Dot dot)
+    {
+        return (Grades.intrinsicRatio * dot.getGrade()) >= Grades.minContextualGrade;
+    }
+
+    //----------------//
+    // sortedByColumn //
+    //----------------//
+    /**
+     * Sort the provided items column by column, from left to right, and from top to bottom
+     * within a column.
+     * <p>
+     * A column gathers the items whose left abscissa is at most <code>maxColumnDx</code> away
+     * from the left abscissa of its leftmost item, like the dots of a chord, which a scan
+     * does not align to the pixel.
+     * The result depends only on the bounds of the items, not on their order in input.
+     *
+     * @param <T>         type of items
+     * @param items       the items to sort
+     * @param boundsOf    how to get the bounds of an item
+     * @param maxColumnDx maximum abscissa shift within a column, in pixels
+     * @return the sorted list
+     */
+    static <T> List<T> sortedByColumn (Collection<T> items,
+                                       Function<T, Rectangle> boundsOf,
+                                       int maxColumnDx)
+    {
+        final Comparator<T> byOrdinate = Comparator.comparingInt((T t) -> boundsOf.apply(t).y)
+                .thenComparingInt(t -> boundsOf.apply(t).x) //
+                .thenComparingInt(t -> boundsOf.apply(t).height) //
+                .thenComparingInt(t -> boundsOf.apply(t).width);
+        final List<T> byAbscissa = new ArrayList<>(items);
+        Collections.sort(
+                byAbscissa,
+                Comparator.comparingInt((T t) -> boundsOf.apply(t).x).thenComparing(byOrdinate));
+
+        final List<T> sorted = new ArrayList<>();
+        final List<T> column = new ArrayList<>();
+        int columnX = 0;
+
+        for (T item : byAbscissa) {
+            final int x = boundsOf.apply(item).x;
+
+            if (!column.isEmpty() && ((x - columnX) > maxColumnDx)) {
+                Collections.sort(column, byOrdinate);
+                sorted.addAll(column);
+                column.clear();
+            }
+
+            if (column.isEmpty()) {
+                columnX = x;
+            }
+
+            column.add(item);
+        }
+
+        Collections.sort(column, byOrdinate);
+        sorted.addAll(column);
+
+        return sorted;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -671,6 +762,10 @@ public class DotFactory
         private final Scale.Fraction minDyFromLine = new Scale.Fraction(
                 0.3,
                 "Minimum vertical distance between dot center and staff line/ledger");
+
+        private final Scale.Fraction maxColumnDx = new Scale.Fraction(
+                0.25,
+                "Maximum abscissa shift between the dots of a chord");
     }
 
     //-----//
@@ -681,14 +776,6 @@ public class DotFactory
      */
     private abstract static class Dot
     {
-        /**
-         * Sorting dots by left abscissa.
-         */
-        public static final Comparator<Dot> byAbscissa = (Dot d1,
-                                                          Dot d2) -> {
-            return Integer.compare(d1.getBounds().x, d2.getBounds().x);
-        };
-
         public abstract int getAnnotationId ();
 
         public abstract Rectangle getBounds ();
