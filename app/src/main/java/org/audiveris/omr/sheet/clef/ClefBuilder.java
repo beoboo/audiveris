@@ -410,6 +410,13 @@ public class ClefBuilder
     {
         final Rectangle rect = isFirstPass ? outerRect : innerRect;
 
+        if (rect.isEmpty()) {
+            // No room left, typically because of a (false) staff too close to this one
+            logger.debug("{} no room for a clef in {}", this, rect);
+
+            return new ArrayList<>();
+        }
+
         // Grab pixels out of staff-free source
         ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
         ByteProcessor buf = new ByteProcessor(rect.width, rect.height);
