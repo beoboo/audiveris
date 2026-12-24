@@ -127,15 +127,30 @@ public class MeasureRhythm
      */
     public MeasureRhythm (Measure measure)
     {
+        this(
+                measure,
+                measure.getStack().getSystem().getSheet().getStub().getProcessingSwitches()
+                        .getValue(ProcessingSwitch.implicitTuplets));
+    }
+
+    /**
+     * Creates a new <code>MeasureRhythm</code> object, with an explicit choice about
+     * implicit tuplets, whatever the processing switch says.
+     *
+     * @param measure         the measure to process
+     * @param implicitTuplets true to look for tuplets that have no printed sign
+     */
+    public MeasureRhythm (Measure measure,
+                          boolean implicitTuplets)
+    {
         this.measure = measure;
+        this.implicitTuplets = implicitTuplets;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
         final Scale scale = sheet.getScale();
         voiceDistance = part.isMerged() ? new VoiceDistance.Merged(scale)
                 : new VoiceDistance.Separated(scale);
-        implicitTuplets = sheet.getStub().getProcessingSwitches().getValue(
-                ProcessingSwitch.implicitTuplets);
         tupletGenerator = implicitTuplets ? new TupletGenerator(measure) : null;
     }
 

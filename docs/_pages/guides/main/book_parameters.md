@@ -168,6 +168,10 @@ but in most cases the feature remains available for manual user actions.
 * Accept disconnected braced parts (since 5.10): 
   - Typically, within the same part, the staves are connected by a brace and internal barlines.
   - This switch relaxes the requirement on internal barlines connections.
-* Support for implicit tuplets
+* Support for implicit tuplets:
+  - With the switch on, every measure is searched for tuplets printed with no sign.
+  - With the switch off, the search is still made for a measure that does not add up
+    and that goes on after tuplets (a sign printed on its first groups only,
+    or tuplets in the measure just before).
 
 

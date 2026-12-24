@@ -22,6 +22,7 @@
 package org.audiveris.omr.sheet.rhythm;
 
 import org.audiveris.omr.math.Rational;
+import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.util.Translator;
@@ -57,6 +58,9 @@ public class StackRhythm
     /** The dedicated measure stack. */
     private final MeasureStack stack;
 
+    /** True if the implicit tuplets switch is on. */
+    private final boolean implicitTuplets;
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -67,6 +71,8 @@ public class StackRhythm
     public StackRhythm (MeasureStack stack)
     {
         this.stack = stack;
+        implicitTuplets = stack.getSystem().getSheet().getStub().getProcessingSwitches().getValue(
+                ProcessingSwitch.implicitTuplets);
     }
 
     //~ Methods ------------------------------------------------------------------------------------
@@ -127,7 +133,22 @@ public class StackRhythm
 
         // Process measure by measure
         for (Measure measure : stack.getMeasures()) {
-            final boolean measureOk = new MeasureRhythm(measure).process();
+            boolean measureOk = new MeasureRhythm(measure).process();
+
+            if (mayContinueTuplets(
+                    measureOk,
+                    implicitTuplets,
+                    hasExplicitTuplets(measure),
+                    hasTuplets(measure.getPrecedingInPage()))) {
+                // Tuplets printed without their sign, as the continuation of signed ones?
+                if (new MeasureRhythm(measure, true).process()) {
+                    logger.debug("{} read with implicit tuplets", measure);
+                    measureOk = true;
+                } else {
+                    // No better, so back to the plain reading
+                    measureOk = new MeasureRhythm(measure, false).process();
+                }
+            }
 
             if (!measureOk) {
                 measure.setAbnormal(true);
@@ -141,6 +162,60 @@ public class StackRhythm
         readStackActualDuration(); // Read stack actual duration
 
         return stackOk;
+    }
+
+    //--------------------//
+    // hasExplicitTuplets //
+    //--------------------//
+    /**
+     * Report whether the measure holds at least one printed tuplet sign.
+     *
+     * @param measure the measure to check
+     * @return true if so
+     */
+    private static boolean hasExplicitTuplets (Measure measure)
+    {
+        return measure.getTuplets().stream().anyMatch(t -> !t.isImplicit());
+    }
+
+    //------------//
+    // hasTuplets //
+    //------------//
+    /**
+     * Report whether the measure holds at least one tuplet, printed or implicit.
+     *
+     * @param measure the measure to check, perhaps null
+     * @return true if so
+     */
+    private static boolean hasTuplets (Measure measure)
+    {
+        return (measure != null) && !measure.getTuplets().isEmpty();
+    }
+
+    //--------------------//
+    // mayContinueTuplets //
+    //--------------------//
+    /**
+     * Tell whether a measure is worth a second reading with implicit tuplets, while the
+     * implicit tuplets switch is off.
+     * <p>
+     * A run of tuplets is often printed with its sign on the first groups only.
+     * So the second reading is tried only for a measure that does not add up as it is,
+     * and that goes on after tuplets: printed ones in the measure itself, or tuplets of any
+     * kind in the measure just before.
+     *
+     * @param measureOk      true if the plain reading of the measure is correct
+     * @param switchOn       true if the implicit tuplets switch is on (nothing more to try)
+     * @param hasExplicit    true if the measure holds a printed tuplet sign
+     * @param prevHasTuplets true if the preceding measure holds a tuplet, printed or implicit
+     * @return true if the second reading is to be tried
+     */
+    static boolean mayContinueTuplets (boolean measureOk,
+                                       boolean switchOn,
+                                       boolean hasExplicit,
+                                       boolean prevHasTuplets)
+    {
+        return !measureOk && !switchOn && (hasExplicit || prevHasTuplets);
     }
 
     //--------------------//
