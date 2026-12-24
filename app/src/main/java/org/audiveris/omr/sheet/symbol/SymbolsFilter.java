@@ -472,10 +472,10 @@ public class SymbolsFilter
             final RunTableFactory factory = new RunTableFactory(SYMBOL_ORIENTATION);
             final RunTable runTable = factory.createTable(buf);
 
-            // Glyphs
+            // Glyphs, located where the pixels are
             final List<Glyph> glyphs = GlyphFactory.buildGlyphs(
                     runTable,
-                    new Point(0, 0),
+                    box.getLocation(),
                     GlyphGroup.SYMBOL);
 
             systemWeaks.addAll(glyphs);
