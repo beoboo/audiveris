@@ -41,6 +41,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SheetStub;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.header.StaffHeader;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.Slot;
@@ -244,6 +245,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -401,9 +403,7 @@ public class PartwiseBuilder
         Clef pmClef = factory.createClef();
 
         // Staff number (only for multi-staff parts)
-        if (current.logicalPart.isMultiStaff()) {
-            pmClef.setNumber(new BigInteger("" + (1 + clef.getStaff().getIndexInPart())));
-        }
+        pmClef.setNumber(staffNumberOf(clef));
 
         Shape shape = clef.getShape();
 
@@ -679,6 +679,111 @@ public class PartwiseBuilder
         }
 
         return current.pmAttributes;
+    }
+
+    //---------------//
+    // staffNumberOf //
+    //---------------//
+    /**
+     * Report the staff number to export for the provided clef.
+     *
+     * @param clef the clef to export
+     * @return the staff number in part, or null if the part has a single staff
+     */
+    private BigInteger staffNumberOf (ClefInter clef)
+    {
+        return current.logicalPart.isMultiStaff() ? new BigInteger(
+                "" + (1 + clef.getStaff().getIndexInPart())) : null;
+    }
+
+    //----------------//
+    // getLeadingClef //
+    //----------------//
+    /**
+     * Report the clef, if any, which stands before any chord in the provided measure and
+     * staff.
+     * <p>
+     * This is the clef which opens a system, when it was not retrieved as a header clef.
+     *
+     * @param measure the measure to browse, perhaps null
+     * @param staff   the staff of interest
+     * @return the leading clef, or null
+     */
+    private ClefInter getLeadingClef (Measure measure,
+                                      Staff staff)
+    {
+        if (measure == null) {
+            return null;
+        }
+
+        final ClefInter clef = measure.getFirstMeasureClef(staff.getIndexInPart());
+
+        if (clef == null) {
+            return null;
+        }
+
+        final List<Integer> chordAbscissae = new ArrayList<>();
+
+        for (AbstractChordInter chord : measure.getStandardChords()) {
+            if (chord.getStaves().contains(staff)) {
+                chordAbscissae.add(chord.getCenter().x);
+            }
+        }
+
+        return isLeading(clef.getCenter().x, chordAbscissae) ? clef : null;
+    }
+
+    //-----------//
+    // isLeading //
+    //-----------//
+    /**
+     * Tell whether an abscissa is on the left of all the provided ones.
+     *
+     * @param x      the abscissa to check
+     * @param others the other abscissae
+     * @return true if no other abscissa is on the left of x
+     */
+    static boolean isLeading (int x,
+                              Collection<Integer> others)
+    {
+        for (int other : others) {
+            if (other <= x) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //------------------//
+    // getFollowingPart //
+    //------------------//
+    /**
+     * Report the part which continues the provided part in the following system, either
+     * in the same page or at the start of the following page.
+     *
+     * @param part the provided part
+     * @return the corresponding part in the following system, or null
+     */
+    private Part getFollowingPart (Part part)
+    {
+        final SystemInfo system = part.getSystem();
+
+        if (system.getFollowingInPage() != null) {
+            return part.getFollowingInPage();
+        }
+
+        try {
+            final Page nextPage = score.getFollowingPage(system.getPage());
+            final SystemInfo nextSystem = (nextPage != null) ? nextPage.getFirstSystem() : null;
+
+            return (nextSystem != null) ? nextSystem.getPartById(part.getId()) : null;
+        } catch (Exception ex) {
+            // The following page is not available, this is not a reason to lose the measure
+            logger.debug("No following page for {} {}", part, ex.toString());
+
+            return null;
+        }
     }
 
     //------------------//
@@ -1130,6 +1235,24 @@ public class PartwiseBuilder
      */
     private boolean isNewClef (Clef newClef)
     {
+        final Clef lastClef = getLastClef(newClef.getNumber());
+
+        // New if no previous clef was found for the same staff, or if it is a different one
+        return (lastClef == null) || !areEqual(lastClef, newClef);
+    }
+
+    //-------------//
+    // getLastClef //
+    //-------------//
+    /**
+     * Report the last clef exported so far for the provided staff number, within current
+     * part data.
+     *
+     * @param staffNumber the staff number in part (null for a part with a single staff)
+     * @return the last clef exported for this staff, or null if none
+     */
+    private Clef getLastClef (BigInteger staffNumber)
+    {
         // Browse the  current list of measures backwards
         List<ScorePartwise.Part.Measure> measures = current.pmPart.getMeasure();
 
@@ -1147,16 +1270,15 @@ public class PartwiseBuilder
                     // Check for clef on proper staff
                     for (Clef clef : attributes.getClef()) {
                         // Check proper staff (in case of multi-staff part)
-                        if (Objects.equals(clef.getNumber(), newClef.getNumber())) {
-                            // Same staff, so check whether the clef is the same
-                            return !areEqual(clef, newClef);
+                        if (Objects.equals(clef.getNumber(), staffNumber)) {
+                            return clef;
                         }
                     }
                 }
             }
         }
 
-        return true; // Since no previous clef was found for the same staff
+        return null;
     }
 
     //- All processing Methods ---------------------------------------------------------------------
@@ -1599,6 +1721,52 @@ public class PartwiseBuilder
             }
         } catch (Exception ex) {
             logger.warn(ct.trans("error.visiting.in", clef, current.page, ex), ex);
+        }
+    }
+
+    //-----------------------------//
+    // processFollowingHeaderClefs //
+    //-----------------------------//
+    /**
+     * At the end of the last measure of a system, export the clefs that change in the
+     * header of the following system.
+     * <p>
+     * Such a change is printed twice: as a small courtesy clef at the end of the current system,
+     * and as the header clef of the following system.
+     * The courtesy clef is easily missed (it is small and often touches the barline), so the
+     * change was exported at the start of the following measure only.
+     * It is exported here, where it is printed and where the readers of the MusicXML output
+     * expect it. The header clef then is no longer a new clef, and is not exported again.
+     * <p>
+     * The very first clef exported for a staff is no change, it stays at the start of its measure.
+     *
+     * @param measure the measure being completed
+     */
+    private void processFollowingHeaderClefs (Measure measure)
+    {
+        final Part part = measure.getPart();
+
+        if (measure.isDummy() || (measure != part.getLastMeasure())) {
+            return;
+        }
+
+        final Part nextPart = getFollowingPart(part);
+
+        if ((nextPart == null) || nextPart.isDummy()) {
+            return;
+        }
+
+        final Measure nextMeasure = nextPart.getFirstMeasure();
+
+        for (Staff staff : nextPart.getStaves()) {
+            final StaffHeader header = staff.getHeader();
+            final ClefInter clef = ((header != null) && (header.clef != null)) ? header.clef
+                    : getLeadingClef(nextMeasure, staff);
+
+            // A change needs a current clef. The very first clef of a staff stays in its header
+            if ((clef != null) && (getLastClef(staffNumberOf(clef)) != null)) {
+                processClef(clef); // Exported only if different from the current clef
+            }
         }
     }
 
@@ -2238,6 +2406,11 @@ public class PartwiseBuilder
 
             // Clefs that occur after time slots, if any
             clefIters.push(null, null);
+
+            // Clefs that change with the following system, if any
+            if (!current.repeatCopying && repeats.isEmpty()) {
+                processFollowingHeaderClefs(measure);
+            }
 
             // Wedges that occur after time slots, if any
             wedgeIters.push(null);
