@@ -339,6 +339,15 @@ public class HeadInter
             clone.setGrade(getGrade());
         }
 
+        // The clone stands for the very same head, hence it deserves the same contextual grade.
+        // Otherwise a chord built on the clone would get just the intrinsic grade and, if this
+        // grade is low, be purged together with its stem and beams.
+        final Double cg = getContextualGrade();
+
+        if (cg != null) {
+            clone.setContextualGrade(cg);
+        }
+
         return clone;
     }
 
