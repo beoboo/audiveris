@@ -1028,6 +1028,10 @@ public class StemsRetriever
                 false,
                 "Should we print out the stop watch?");
 
+        private final Constant.Ratio minCutStemHeadGrade = new Constant.Ratio(
+                0.4,
+                "Minimum intrinsic grade of a head to look for its beam behind a cut in the stem");
+
         private final Scale.Fraction flagAreaWidth = new Scale.Fraction(
                 0.7,
                 "Width of the area checked for flag ink, on the right of a small head stem");
@@ -1395,6 +1399,8 @@ public class StemsRetriever
 
         final int minChunkWeight;
 
+        final double minCutStemHeadGrade;
+
         final int minStemTailLg;
 
         final int bestStemTailLg;
@@ -1462,6 +1468,7 @@ public class StemsRetriever
 
             minChunkWeight = scale.getStemThickness(); // Not too stupid...
 
+            minCutStemHeadGrade = constants.minCutStemHeadGrade.getValue();
             minStemTailLg = scale.toPixels(StemInter.minTailLength());
             bestStemTailLg = scale.toPixels(StemInter.bestTailLength());
 

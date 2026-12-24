@@ -49,6 +49,7 @@ import org.audiveris.omr.sheet.stem.StemItem.GlyphItem;
 import org.audiveris.omr.sheet.stem.StemItem.HalfLinkerItem;
 import org.audiveris.omr.sheet.stem.StemItem.LinkerItem;
 import org.audiveris.omr.sig.GradeImpacts;
+import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.StemInter;
@@ -810,6 +811,69 @@ public class StemBuilder
         }
 
         return -1;
+    }
+
+    //-----------------//
+    // isBeamBehindGap //
+    //-----------------//
+    /**
+     * Report whether a beam lies just behind a gap which is too large for the desired profile
+     * but still acceptable for the maximum profile.
+     * <p>
+     * A tiny cut in a scanned stem (perhaps a single pixel) splits it into a portion attached to
+     * the head and a portion attached to the beam.
+     * There must be no head between the gap and the beam, otherwise we could merge the stems of
+     * two different voices.
+     *
+     * @param stemProfile desired stem profile
+     * @param maxProfile  maximum acceptable stem profile
+     * @return true if so
+     */
+    public boolean isBeamBehindGap (int stemProfile,
+                                    int maxProfile)
+    {
+        final TreeMap<Integer, Integer> gapMap = retriever.getGapMap();
+
+        return isBeamBehindGap(items, gapMap.get(stemProfile), gapMap.get(maxProfile));
+    }
+
+    /**
+     * Report whether the beam in the sequence of items lies behind a gap.
+     * <p>
+     * NOTA: Items are sorted on the start of their line. Since a head and a beam can share the
+     * same stump, the head can appear after the beam in the sequence.
+     *
+     * @param items  the sequence of items, the first one being the starting linker
+     * @param minGap the gap must be larger than this value
+     * @param maxGap no gap before the beam can be larger than this value
+     * @return true if there is such a gap, with a beam but no head behind it
+     */
+    static boolean isBeamBehindGap (List<? extends StemItem> items,
+                                    int minGap,
+                                    int maxGap)
+    {
+        boolean gapFound = false;
+        boolean beamFound = false;
+
+        for (StemItem item : items.subList(Math.min(1, items.size()), items.size())) {
+            if (item instanceof GapItem) {
+                if (!beamFound) {
+                    if (item.contrib > maxGap) {
+                        return false;
+                    }
+
+                    gapFound |= item.contrib > minGap;
+                }
+            } else if (item instanceof LinkerItem linkerItem) {
+                if (linkerItem.linker.getSource() instanceof AbstractBeamInter) {
+                    beamFound = true;
+                } else if (gapFound) {
+                    return false; // There is a head behind the gap
+                }
+            }
+        }
+
+        return gapFound && beamFound;
     }
 
     //-----------------//

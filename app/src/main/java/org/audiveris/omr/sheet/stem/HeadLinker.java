@@ -64,6 +64,7 @@ import org.audiveris.omr.ui.util.UIUtil;
 import org.audiveris.omr.util.HorizontalSide;
 import org.audiveris.omr.util.Navigable;
 import org.audiveris.omr.util.VerticalSide;
+import static org.audiveris.omr.util.HorizontalSide.RIGHT;
 import static org.audiveris.omr.util.VerticalSide.BOTTOM;
 import static org.audiveris.omr.util.VerticalSide.TOP;
 
@@ -500,6 +501,38 @@ public class HeadLinker
         }
 
         return new ArrayList<>(groups);
+    }
+
+    //----------------//
+    // mayHaveCutStem //
+    //----------------//
+    /**
+     * Report whether we can look for a beam behind a tiny cut in the stem, for the provided head
+     * and corner.
+     * <p>
+     * This is only for a likely head: a false one (say a part of a sharp sign) would win thanks to
+     * this beam. Besides, a void head rarely has a beam.
+     * <p>
+     * And this is only for the normal corners: a stem goes up from the right side of its head and
+     * down from the left side. On the other corners, the sign next to the head can be taken for the
+     * beginning of a stem.
+     *
+     * @param shape    head shape
+     * @param grade    head intrinsic grade
+     * @param hSide    horizontal side of head
+     * @param vSide    vertical side of head
+     * @param minGrade minimum intrinsic grade
+     * @return true if so
+     */
+    static boolean mayHaveCutStem (Shape shape,
+                                   double grade,
+                                   HorizontalSide hSide,
+                                   VerticalSide vSide,
+                                   double minGrade)
+    {
+        return shape.getNoteDuration().equals(Rational.QUARTER) //
+                && (grade >= minGrade) //
+                && ((hSide == RIGHT) == (vSide == TOP));
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
@@ -1621,6 +1654,19 @@ public class HeadLinker
             {
                 if (head.isVip()) {
                     logger.info("VIP {} link", this);
+                }
+
+                // A tiny cut in the stem should not keep this head away from its beam
+                if ((stemProfile < linkProfile) //
+                        && mayHaveCutStem(
+                                head.getShape(),
+                                head.getGrade(),
+                                hSide,
+                                vSide,
+                                params.minCutStemHeadGrade) //
+                        && sb.isBeamBehindGap(stemProfile, linkProfile) //
+                        && link(linkProfile, linkProfile, append)) {
+                    return true;
                 }
 
                 final double yHard = refPt.getY() + yDir * params.minStemTailLg;
