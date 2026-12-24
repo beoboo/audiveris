@@ -370,6 +370,17 @@ public class SheetScanner
                     cores.add(core);
                     ///staff.addAttachment("core", core); // Just for visual check
                     g.fill(core);
+
+                    // Erase the incipit before the staff: its clef, key and time are no text
+                    final Area incipit = StaffManager.getIncipitArea(
+                            staff,
+                            params.hMargin,
+                            params.vMargin);
+
+                    if (incipit != null) {
+                        cores.add(incipit);
+                        g.fill(incipit);
+                    }
                 }
             }
 

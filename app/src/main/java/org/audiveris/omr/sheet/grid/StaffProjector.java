@@ -500,11 +500,13 @@ public class StaffProjector
      * @param rawStart starting abscissa at peak threshold
      * @param rawStop  stopping abscissa at peak threshold
      * @param maxRight maximum abscissa on right
+     * @param incipit  true if staff lines may run on the left of the brace
      * @return a peak with proper abscissa values, or null
      */
     private StaffPeak createBracePeak (int rawStart,
                                        int rawStop,
-                                       int maxRight)
+                                       int maxRight,
+                                       boolean incipit)
     {
         // Extend left abscissa until a blank (no-staff) or image left side is reached
         Blank leftBlank = null;
@@ -515,6 +517,12 @@ public class StaffProjector
             }
 
             leftBlank = blank;
+        }
+
+        // The blank found on the left of an incipit says nothing about the brace,
+        // whose left side is then the bottom of its slope.
+        if (incipit && (leftBlank != null) && ((rawStop - leftBlank.stop) >= params.maxBracePeakWidth)) {
+            leftBlank = null;
         }
 
         int start = (leftBlank != null) ? leftBlank.stop : rawStart;
@@ -760,10 +768,12 @@ public class StaffProjector
      *
      * @param minLeft  provided minimum abscissa on left
      * @param maxRight provided maximum abscissa on right
+     * @param incipit  true if staff lines may run on the left of the brace
      * @return a brace peak, or null
      */
     public StaffPeak findBracePeak (int minLeft,
-                                    int maxRight)
+                                    int maxRight,
+                                    boolean incipit)
     {
         final int minValue = params.braceThreshold;
         final Blank leftBlank = endingBlanks.get(LEFT);
@@ -812,13 +822,13 @@ public class StaffProjector
             } else if (!valleyHit) {
                 valleyHit = true;
             } else if (braceStop != -1) {
-                return createBracePeak(braceStart, braceStop, maxRight);
+                return createBracePeak(braceStart, braceStop, maxRight, incipit);
             }
         }
 
         // Brace peak on going (stuck on left side of image)?
         if (braceStart >= 0) {
-            return createBracePeak(braceStart, braceStop, maxRight);
+            return createBracePeak(braceStart, braceStop, maxRight, incipit);
         }
 
         return null;
@@ -1716,6 +1726,10 @@ public class StaffProjector
                 1.1,
                 "Minimum cumul value to detect brace peak");
 
+        private final Scale.Fraction maxBracePeakWidth = new Scale.Fraction(
+                3.0,
+                "Maximum distance from the right side of a brace peak to the blank on its left");
+
         private final Scale.Fraction gapThreshold = new Scale.Fraction(
                 0.6,
                 "Maximum vertical gap length in a bar");
@@ -1797,6 +1811,8 @@ public class StaffProjector
 
         final int braceThreshold;
 
+        final int maxBracePeakWidth;
+
         final int gapThreshold;
 
         // Following thresholds depend on actual line thickness within this staff
@@ -1821,6 +1837,7 @@ public class StaffProjector
                 minStandardBlankWidth = large.toPixels(constants.minStandardBlankWidth);
                 minWideBlankWidth = large.toPixels(constants.minWideBlankWidth);
                 maxBarWidth = large.toPixels(constants.maxBarWidth);
+                maxBracePeakWidth = large.toPixels(constants.maxBracePeakWidth);
                 maxLeftExtremum = large.toPixels(constants.maxLeftExtremum);
                 maxRightExtremum = large.toPixels(constants.maxRightExtremum);
                 chunkWidth = large.toPixels(constants.chunkWidth);

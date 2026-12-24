@@ -1072,7 +1072,8 @@ public class BarsRetriever
                 int minLeft = Math.max(
                         0,
                         maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
-                StaffPeak bracePeak = lookForBracePeak(staff, minLeft, maxRight);
+                final boolean incipit = staff.getIncipitLeft() != null;
+                StaffPeak bracePeak = lookForBracePeak(staff, minLeft, maxRight, incipit);
 
                 // The bars that open the system are all marked as staff end, a brace mistaken for
                 // the first of them included, so the first peak may be a brace portion even when
@@ -1085,7 +1086,7 @@ public class BarsRetriever
                     minLeft = Math.max(
                             0,
                             maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
-                    bracePeak = lookForBracePeak(staff, minLeft, maxRight);
+                    bracePeak = lookForBracePeak(staff, minLeft, maxRight, incipit);
 
                     if (bracePeak != null) {
                         final boolean wasStart = firstPeak.isStaffEnd(LEFT);
@@ -1329,8 +1330,16 @@ public class BarsRetriever
                 // Lines that start before the column on most staves: it is not the start.
                 // On a few staves only, these lines are extended by something else drawn on
                 // them, such as a part name: the staves start at the column like the others.
+                // But the lines found on the left of a brace that stands right before the
+                // column are an incipit (the original clef, key and time of the source).
                 if (!inside.isEmpty() && ((2 * inside.size()) >= checked)) {
-                    continue SystemLoop;
+                    if (!hasBraceBefore(firstPeaks)) {
+                        continue SystemLoop;
+                    }
+
+                    for (Staff staff : inside) {
+                        staff.setIncipitLeft(staff.getAbscissa(LEFT));
+                    }
                 }
 
                 for (Staff staff : inside) {
@@ -1831,6 +1840,46 @@ public class BarsRetriever
         return false;
     }
 
+    //----------------//
+    // hasBraceBefore //
+    //----------------//
+    /**
+     * Check whether a brace that joins two staves at least stands right before the provided
+     * column of bar peaks.
+     * <p>
+     * No brace is drawn within a staff, so such a column is the start of its system, even if
+     * staff lines are found on the left of the brace.
+     *
+     * @param columnPeaks the peaks of a full column, one per staff, from top to bottom
+     * @return true if so
+     */
+    private boolean hasBraceBefore (StaffPeak[] columnPeaks)
+    {
+        StaffPeak above = null; // Brace portion found on the staff above
+
+        for (StaffPeak peak : columnPeaks) {
+            final int maxRight = peak.getStart() - 1 - params.braceBarNeutralGap;
+            final int minLeft = Math.max(
+                    0,
+                    maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
+            final StaffPeak portion = lookForBracePeak(
+                    peak.getStaff(),
+                    minLeft,
+                    maxRight,
+                    true);
+
+            if ((above != null) && (portion != null) //
+                    && (above.isBraceEnd(TOP) || above.isSet(BRACE_MIDDLE)) //
+                    && (portion.isSet(BRACE_MIDDLE) || portion.isBraceEnd(BOTTOM))) {
+                return true;
+            }
+
+            above = portion;
+        }
+
+        return false;
+    }
+
     //-------------//
     // isConnected //
     //-------------//
@@ -1915,12 +1964,22 @@ public class BarsRetriever
     //------------------//
     // lookForBracePeak //
     //------------------//
+    /**
+     * Look for a brace portion on the left of a staff.
+     *
+     * @param staff    the staff to process
+     * @param minLeft  minimum abscissa on left
+     * @param maxRight maximum abscissa on right
+     * @param incipit  true if an incipit may stand on the left of the brace
+     * @return the brace portion found, or null
+     */
     private StaffPeak lookForBracePeak (Staff staff,
                                         int minLeft,
-                                        int maxRight)
+                                        int maxRight,
+                                        boolean incipit)
     {
         final StaffProjector projector = projectorOf(staff);
-        final StaffPeak bracePeak = projector.findBracePeak(minLeft, maxRight);
+        final StaffPeak bracePeak = projector.findBracePeak(minLeft, maxRight, incipit);
 
         if (bracePeak == null) {
             return null;

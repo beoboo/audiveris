@@ -279,7 +279,8 @@ public enum TextRole
         boolean farFromStaff = staffDy >= scale.toPixels(constants.minStaffDy);
 
         // Begins before left side of the part (and stops before staff center abscissa)?
-        boolean leftOfStaves = (left.x < system.getLeft()) && (right.x <= staffMidX);
+        boolean leftOfStaves = (left.x < system.getLeftWithIncipit())
+                && (right.x <= staffMidX);
 
         // Case of short staves side by side, are we on the left-most staff?
         boolean onWesternStaff = sheet.getStaffManager().horiNeighbor(staff, LEFT) == null;

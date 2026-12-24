@@ -206,6 +206,18 @@ public class Staff
     protected int right;
 
     /**
+     * Incipit left side, if any.
+     * <p>
+     * An incipit is the short piece of staff printed before the first system by some editions,
+     * to show the original clef, key and time. It is not part of the staff, it only stands on
+     * the same lines.
+     * <p>
+     * Absolute abscissa at beginning of the incipit lines, null when there is no incipit.
+     */
+    @XmlAttribute(name = "incipit-left")
+    protected Integer incipitLeft;
+
+    /**
      * Flag for short staff.
      * <p>
      * With a neighboring staff on left or right side.
@@ -1169,6 +1181,19 @@ public class Staff
     }
 
     //----------------//
+    // getIncipitLeft //
+    //----------------//
+    /**
+     * Report the abscissa where the incipit printed before this staff begins.
+     *
+     * @return the left side of incipit, or null if there is no incipit
+     */
+    public Integer getIncipitLeft ()
+    {
+        return incipitLeft;
+    }
+
+    //----------------//
     // getIndexInPart //
     //----------------//
     /**
@@ -2120,6 +2145,19 @@ public class Staff
     public void setId (int id)
     {
         this.id = id;
+    }
+
+    //----------------//
+    // setIncipitLeft //
+    //----------------//
+    /**
+     * Assign the abscissa where the incipit printed before this staff begins.
+     *
+     * @param incipitLeft the left side of incipit, or null if there is no incipit
+     */
+    public void setIncipitLeft (Integer incipitLeft)
+    {
+        this.incipitLeft = incipitLeft;
     }
 
     //------------//

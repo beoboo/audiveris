@@ -776,6 +776,28 @@ public class SystemInfo
         return left;
     }
 
+    //--------------------//
+    // getLeftWithIncipit //
+    //--------------------//
+    /**
+     * Report the abscissa where the printed lines of this system begin, including the incipit
+     * that may stand before the staves.
+     *
+     * @return the left abscissa, incipit included
+     */
+    public int getLeftWithIncipit ()
+    {
+        int min = left;
+
+        for (Staff staff : staves) {
+            if (staff.getIncipitLeft() != null) {
+                min = Math.min(min, staff.getIncipitLeft());
+            }
+        }
+
+        return min;
+    }
+
     //--------------//
     // getLogPrefix //
     //--------------//

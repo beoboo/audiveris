@@ -51,6 +51,7 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -690,6 +691,37 @@ public class StaffManager
         path.closePath();
 
         return new Area(path);
+    }
+
+    //----------------//
+    // getIncipitArea //
+    //----------------//
+    /**
+     * Compute the area of the incipit that stands before a staff.
+     *
+     * @param staff   the staff to process
+     * @param hMargin margin added on left of incipit (in pixels)
+     * @param vMargin margin added on top and bottom of incipit (in pixels)
+     * @return the incipit area, up to the left side of staff, or null if there is no incipit
+     */
+    public static Area getIncipitArea (Staff staff,
+                                       int hMargin,
+                                       int vMargin)
+    {
+        if (staff.getIncipitLeft() == null) {
+            return null;
+        }
+
+        final double top = staff.getFirstLine().getEndPoint(LEFT).getY() - vMargin;
+        final double bottom = staff.getLastLine().getEndPoint(LEFT).getY() + vMargin;
+        final double left = staff.getIncipitLeft() - hMargin;
+
+        return new Area(
+                new Rectangle2D.Double(
+                        left,
+                        top,
+                        staff.getAbscissa(LEFT) - left,
+                        bottom - top));
     }
 
     //-------------//
