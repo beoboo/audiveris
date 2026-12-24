@@ -739,8 +739,15 @@ public class SlurInter
 
         // Check number of measures limits crossed?
         final Part prt = leftHead.getPart();
-        final MeasureStack leftStack = prt.getMeasureAt(leftHead.getCenter()).getStack();
-        final MeasureStack rightStack = prt.getMeasureAt(rightHead.getCenter()).getStack();
+        final Measure leftMeasure = prt.getMeasureAt(leftHead.getCenter());
+        final Measure rightMeasure = prt.getMeasureAt(rightHead.getCenter());
+
+        if ((leftMeasure == null) || (rightMeasure == null)) {
+            return false; // Head located beyond the end of its staff
+        }
+
+        final MeasureStack leftStack = leftMeasure.getStack();
+        final MeasureStack rightStack = rightMeasure.getStack();
         final int maxDeltaId = constants.maxTieDeltaMeasureID.getValue();
 
         if ((rightStack.getIdValue() - leftStack.getIdValue()) > maxDeltaId) {
@@ -1062,6 +1069,11 @@ public class SlurInter
                                              HeadInter h2)
     {
         if ((h1 == null) || (h2 == null)) {
+            return false;
+        }
+
+        // A head located beyond the end of its staff belongs to no measure, hence has no pitch
+        if ((h1.getChord().getMeasure() == null) || (h2.getChord().getMeasure() == null)) {
             return false;
         }
 
