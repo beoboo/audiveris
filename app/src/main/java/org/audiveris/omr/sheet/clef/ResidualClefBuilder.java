@@ -37,6 +37,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.MeasureFiller;
+import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.util.HorizontalSide;
@@ -49,8 +50,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -397,6 +400,12 @@ public class ResidualClefBuilder
                 continue;
             }
 
+            if (isCrossedByBeam(box, system.getSig().inters(AbstractBeamInter.class))) {
+                logger.debug("Beam across {}", clef);
+
+                continue; // Remains of a beamed group
+            }
+
             // Only now, with a confirmed recovery, evict any weak claimant this cluster
             // reclaimed ink from -- a rejected cluster must never evict anything.
             final Set<Inter> evictions = new LinkedHashSet<>();
@@ -496,6 +505,39 @@ public class ResidualClefBuilder
         }
 
         return claimant;
+    }
+
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //-----------------//
+    // isCrossedByBeam //
+    //-----------------//
+    /**
+     * Report whether a beam runs through the body of the provided clef candidate.
+     * <p>
+     * No beam can run through a real clef, whereas the head, the stem and the second beam left
+     * over in a partially recognized group of notes can look like an F clef.
+     *
+     * @param box   the bounds of the clef candidate
+     * @param beams the beams in system
+     * @return true if so
+     */
+    static boolean isCrossedByBeam (Rectangle box,
+                                    Collection<Inter> beams)
+    {
+        // A beam may slightly touch the sides of a real clef
+        final Rectangle body = new Rectangle(box);
+        body.grow(-box.width / 6, -box.height / 6);
+
+        for (Inter inter : beams) {
+            final Line2D median = ((AbstractBeamInter) inter).getMedian();
+
+            if ((median != null) && body.intersectsLine(median)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //~ Inner Classes --------------------------------------------------------------------------------
