@@ -351,7 +351,11 @@ public class KeyInter
      */
     public Integer getFifths ()
     {
-        if ((fifths == null) && !isCancel()) {
+        if (isCancel()) {
+            return 0; // The 'fifths' field may still hold the value of the canceled key
+        }
+
+        if (fifths == null) {
             if ((sig != null) && sig.containsVertex(this)) {
                 final List<Inter> alters = getMembers();
                 int count = 0;
@@ -934,7 +938,8 @@ public class KeyInter
     {
         final KeyInter currentKey = getEffectiveKey(inter.getStaff(), inter.getCenter());
 
-        return (currentKey != null) ? currentKey.getFifths() : null;
+        // Nothing to cancel after a cancel key
+        return ((currentKey != null) && !currentKey.isCancel()) ? currentKey.getFifths() : null;
     }
 
     //------------//
