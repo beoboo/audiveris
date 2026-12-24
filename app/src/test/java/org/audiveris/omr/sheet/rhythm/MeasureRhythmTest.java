@@ -23,13 +23,16 @@ package org.audiveris.omr.sheet.rhythm;
 
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.rhythm.MeasureRhythm.Quality;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.List;
+
 /**
- * Unit tests for the choice between two readings of the same measure.
+ * Unit tests for the choice between two readings of the same measure, and for guessed times.
  */
 public class MeasureRhythmTest
 {
@@ -68,5 +71,47 @@ public class MeasureRhythmTest
         assertFalse(new Quality(false, 3, EIGHTH).isBetterThan(ref));
         assertFalse(new Quality(false, 4, NONE).isBetterThan(ref));
         assertFalse(new Quality(false, 1, new Rational(1, 4)).isBetterThan(ref));
+    }
+
+    /**
+     * A chord that comes too late for the measure goes at the first end of the previous chords, if
+     * that is still within the measure.
+     */
+    @Test
+    public void testGuessTime_firstEnd ()
+    {
+        assertEquals(
+                new Rational(3, 4),
+                MeasureRhythm.guessTime(
+                        new Rational(1, 2),
+                        List.of(EIGHTH, Rational.ONE, new Rational(3, 4)),
+                        new Rational(1, 2),
+                        Rational.ONE));
+    }
+
+    /**
+     * A triplet that starts with a missing rest, against a whole note.
+     */
+    @Test
+    public void testGuessTime_oneStep ()
+    {
+        assertEquals(
+                new Rational(1, 12),
+                MeasureRhythm.guessTime(
+                        Rational.ZERO,
+                        List.of(Rational.ONE),
+                        new Rational(1, 12),
+                        Rational.ONE));
+    }
+
+    /**
+     * With no expected duration, the first end is always right.
+     */
+    @Test
+    public void testGuessTime_noExpected ()
+    {
+        assertEquals(
+                Rational.ONE,
+                MeasureRhythm.guessTime(Rational.ZERO, List.of(Rational.ONE), EIGHTH, null));
     }
 }

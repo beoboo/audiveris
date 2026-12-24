@@ -295,7 +295,7 @@ public class StackRhythm
 
         // Beam groups that look like tuplets?
         final Quality plain = Quality.of(measure, false);
-        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure);
+        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure, false);
 
         if ((beamed != null) && beamed.ok()) {
             logger.debug("{} read with beam groups as tuplets", measure);
@@ -317,14 +317,50 @@ public class StackRhythm
         }
 
         // No correct reading, so back to the best one
-        if ((beamed != null) && beamed.isBetterThan(plain)) {
-            logger.debug("{} beam groups as tuplets: {} vs {}", measure, beamed, plain);
-            MeasureRhythm.processWithBeamTuplets(measure);
+        final boolean useBeams = (beamed != null) && beamed.isBetterThan(plain);
+        final Quality best = useBeams ? beamed : plain;
 
-            return false;
+        // A chord with no time offset is not exported, and neither are the chords that follow it.
+        // So guess its time, unless this makes the measure longer.
+        if (best.unplaced() > 0) {
+            final Quality guessed = processAgain(measure, useBeams, true);
+
+            if ((guessed != null) && guessed.isBetterThan(best)) {
+                logger.debug("{} guessed times: {} vs {}", measure, guessed, best);
+
+                return false;
+            }
         }
 
-        return new MeasureRhythm(measure, false).process();
+        processAgain(measure, useBeams, false);
+
+        return false;
+    }
+
+    //--------------//
+    // processAgain //
+    //--------------//
+    /**
+     * Process a measure for which no reading is correct.
+     *
+     * @param measure    the measure to process
+     * @param useBeams   true to take as tuplets the beam groups that look like tuplets
+     * @param guessTimes true to guess a time offset for a chord that would get none
+     * @return the quality of the reading, perhaps null
+     */
+    private static Quality processAgain (Measure measure,
+                                         boolean useBeams,
+                                         boolean guessTimes)
+    {
+        if (useBeams) {
+            return MeasureRhythm.processWithBeamTuplets(measure, guessTimes);
+        }
+
+        if (guessTimes) {
+            return MeasureRhythm.processWithGuess(measure);
+        }
+
+        return Quality.of(measure, new MeasureRhythm(measure, false).process());
     }
 
     //---------//

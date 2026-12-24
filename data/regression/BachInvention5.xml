@@ -5364,6 +5364,9 @@
         <staff>2</staff>
         <beam number="1">end</beam>
       </note>
+      <backup>
+        <duration>20</duration>
+      </backup>
       <attributes>
         <measure-style>
           <multiple-rest>1</multiple-rest>

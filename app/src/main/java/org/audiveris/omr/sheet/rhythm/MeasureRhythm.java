@@ -115,6 +115,12 @@ public class MeasureRhythm
     /** True to first assign tuplets to the beam groups that look like tuplets. */
     private final boolean beamTuplets;
 
+    /** Chords whose time offset could only be guessed. */
+    private final Set<AbstractChordInter> guessedChords = new LinkedHashSet<>();
+
+    /** True to guess a time offset for a chord that would get none. */
+    private final boolean guessTimes;
+
     /** Companion in charge of chords relationships and narrow slots. */
     private SlotsRetriever narrowSlotsRetriever;
 
@@ -146,7 +152,7 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
-        this(measure, implicitTuplets, false);
+        this(measure, implicitTuplets, false, false);
     }
 
     /**
@@ -156,14 +162,17 @@ public class MeasureRhythm
      * @param implicitTuplets true to look for tuplets that have no printed sign, wherever times
      *                        disagree
      * @param beamTuplets     true to first assign tuplets to the beam groups that look like tuplets
+     * @param guessTimes      true to guess a time offset for a chord that would get none
      */
     private MeasureRhythm (Measure measure,
                            boolean implicitTuplets,
-                           boolean beamTuplets)
+                           boolean beamTuplets,
+                           boolean guessTimes)
     {
         this.measure = measure;
         this.implicitTuplets = implicitTuplets;
         this.beamTuplets = beamTuplets;
+        this.guessTimes = guessTimes;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
@@ -302,7 +311,8 @@ public class MeasureRhythm
      */
     private boolean finalCheck ()
     {
-        boolean ok = true;
+        // A guess allows to export the chords, but it does not make a correct measure
+        boolean ok = guessedChords.isEmpty();
 
         // Check if every measure chord has a voice and a time offset
         for (AbstractChordInter ch : measure.getStandardChords()) {
@@ -330,6 +340,43 @@ public class MeasureRhythm
     private List<TupletInter> getImplicitTuplets ()
     {
         return measure.getTuplets().stream().filter(t -> t.isImplicit()).collect(toList());
+    }
+
+    //-----------//
+    // guessTime //
+    //-----------//
+    /**
+     * Guess the time offset of a chord that no active voice can lead to.
+     * <p>
+     * It is the first end of a previous chord, if this end falls within the measure.
+     * Otherwise, the chord is assumed to come one step after the latest known time, with the chord
+     * duration as the step.
+     *
+     * @param prevTime latest time offset of the previous chords
+     * @param ends     end times of the previous chords
+     * @param duration duration of the chord
+     * @param expected expected duration of the measure, perhaps null
+     * @return the guessed time offset, always later than prevTime
+     */
+    static Rational guessTime (Rational prevTime,
+                               Collection<Rational> ends,
+                               Rational duration,
+                               Rational expected)
+    {
+        Rational firstEnd = null;
+
+        for (Rational end : ends) {
+            if ((end.compareTo(prevTime) > 0) //
+                    && ((firstEnd == null) || (end.compareTo(firstEnd) < 0))) {
+                firstEnd = end;
+            }
+        }
+
+        if ((firstEnd != null) && ((expected == null) || (firstEnd.compareTo(expected) < 0))) {
+            return firstEnd;
+        }
+
+        return prevTime.plus(duration);
     }
 
     //-----------------------//
@@ -587,6 +634,7 @@ public class MeasureRhythm
 
             // Retrieve narrow slots
             slots.clear();
+            guessedChords.clear();
             narrowSlotsRetriever = new SlotsRetriever(measure, false); // Narrow
 
             final List<MeasureSlot> narrowSlots = narrowSlotsRetriever.buildSlots();
@@ -662,10 +710,12 @@ public class MeasureRhythm
      * This reading makes sense only if every voice that got such tuplets exactly fills the
      * expected duration of the measure.
      *
-     * @param measure the measure to process
+     * @param measure    the measure to process
+     * @param guessTimes true to guess a time offset for a chord that would get none
      * @return the quality of this reading, or null if it does not make sense
      */
-    static Quality processWithBeamTuplets (Measure measure)
+    static Quality processWithBeamTuplets (Measure measure,
+                                           boolean guessTimes)
     {
         final Rational expected = measure.getStack().getExpectedDuration();
 
@@ -673,7 +723,7 @@ public class MeasureRhythm
             return null;
         }
 
-        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true);
+        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true, guessTimes);
         final boolean ok = rhythm.process();
         final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
 
@@ -690,6 +740,23 @@ public class MeasureRhythm
                 }
             }
         }
+
+        return Quality.of(measure, ok);
+    }
+
+    //------------------//
+    // processWithGuess //
+    //------------------//
+    /**
+     * Process a measure as usual, except that a chord that would get no time offset is given a
+     * guessed one.
+     *
+     * @param measure the measure to process
+     * @return the quality of this reading
+     */
+    static Quality processWithGuess (Measure measure)
+    {
+        final boolean ok = new MeasureRhythm(measure, false, false, true).process();
 
         return Quality.of(measure, ok);
     }
@@ -904,7 +971,8 @@ public class MeasureRhythm
      *
      * @param ok       true if the measure is correct
      * @param unplaced number of chords with no voice or no time offset
-     * @param excess   the longest time by which a voice exceeds the measure, or zero
+     * @param excess   the longest time by which a voice exceeds the measure, or zero.
+     *                 With no expected duration, it is the longest voice
      */
     record Quality(boolean ok,
                    int unplaced,
@@ -927,8 +995,9 @@ public class MeasureRhythm
             for (AbstractChordInter ch : measure.getStandardChords()) {
                 if ((ch.getVoice() == null) || (ch.getTimeOffset() == null)) {
                     unplaced++;
-                } else if ((expected != null) && !ch.isMeasureRest()) {
-                    final Rational over = ch.getEndTime().minus(expected);
+                } else if (!ch.isMeasureRest()) {
+                    final Rational end = ch.getEndTime();
+                    final Rational over = (expected != null) ? end.minus(expected) : end;
 
                     if (over.compareTo(excess) > 0) {
                         excess = over;
@@ -1160,6 +1229,10 @@ public class MeasureRhythm
         {
             for (AbstractChordInter ch : rookies) {
                 if (ch.getVoice() == null) {
+                    if (guessTimes && joinEndingVoice(ch)) {
+                        continue;
+                    }
+
                     // Assign a brand new voice to this rookie
                     final Voice voice = new Voice(ch, measure);
                     measure.addVoice(voice);
@@ -1189,7 +1262,11 @@ public class MeasureRhythm
                                 }
                             }
 
-                            logger.info(ct.trans("no.time.offset.for", measure, ch));
+                            if (guessTimes) {
+                                setGuessedTime(ch);
+                            } else {
+                                logger.info(ct.trans("no.time.offset.for", measure, ch));
+                            }
                         }
                     }
                 }
@@ -1595,6 +1672,101 @@ public class MeasureRhythm
                     applyMapping(); // Apply the mapping for real
                 }
             }
+        }
+
+        //----------------//
+        // setGuessedTime //
+        //----------------//
+        /**
+         * Set a guessed time offset on a chord that no active voice can lead to.
+         *
+         * @param ch the chord to set
+         */
+        private void setGuessedTime (AbstractChordInter ch)
+        {
+            final Rational time = guessTime(ch);
+            logger.debug("{} guessed time {} for {}", measure, time, ch);
+
+            guessedChords.add(ch);
+            ch.setAndPushTime(time);
+        }
+
+        //-----------------//
+        // joinEndingVoice //
+        //-----------------//
+        /**
+         * Append a chord, alone in its slot and with no known time, to the voice that ends at the
+         * time guessed for this chord, if any.
+         *
+         * @param ch the chord to append
+         * @return true if done
+         */
+        private boolean joinEndingVoice (AbstractChordInter ch)
+        {
+            if ((ch.getTimeOffset() != null) || (slot.getChords().size() > 1)) {
+                return false;
+            }
+
+            final Rational time = guessTime(ch);
+            Voice best = null;
+            int bestDistance = Integer.MAX_VALUE;
+
+            for (Voice voice : measure.getVoices()) {
+                final AbstractChordInter last = voice.isMeasureRest() ? null : voice.getLastChord();
+
+                if ((last != null) && (last.getTimeOffset() != null) //
+                        && (last.getTopStaff() == ch.getTopStaff()) //
+                        && (last.getSlot().compareTo(slot) < 0) //
+                        && time.equals(last.getEndTime())) {
+                    final int distance = voiceDistance.getDistance(last, ch, null);
+
+                    if (distance < bestDistance) {
+                        best = voice;
+                        bestDistance = distance;
+                    }
+                }
+            }
+
+            if (best == null) {
+                return false;
+            }
+
+            ch.setVoice(best);
+            setGuessedTime(ch);
+
+            return true;
+        }
+
+        //-----------//
+        // guessTime //
+        //-----------//
+        /**
+         * Guess the time offset of a chord, based on the chords of the previous slots.
+         *
+         * @param ch the chord
+         * @return the guessed time
+         */
+        private Rational guessTime (AbstractChordInter ch)
+        {
+            Rational prevTime = Rational.ZERO; // Latest time already used
+            final List<Rational> ends = new ArrayList<>();
+
+            for (CompoundSlot prev : slots.subList(0, slots.indexOf(slot))) {
+                for (AbstractChordInter chord : prev.getChords()) {
+                    final Rational time = chord.getTimeOffset();
+
+                    if ((time != null) && !chord.isMeasureRest()) {
+                        prevTime = (time.compareTo(prevTime) > 0) ? time : prevTime;
+                        ends.add(chord.getEndTime());
+                    }
+                }
+            }
+
+            return MeasureRhythm.guessTime(
+                    prevTime,
+                    ends,
+                    ch.getDuration(),
+                    measure.getStack().getExpectedDuration());
         }
 
         //-----------------------//

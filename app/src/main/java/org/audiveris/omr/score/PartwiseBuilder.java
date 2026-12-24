@@ -2422,6 +2422,11 @@ public class PartwiseBuilder
 
             // Multiple rest?
             if (stack.isMultiRest()) {
+                // Start from the beginning of the measure, even after some notes
+                if (!timeCounter.equals(Rational.ZERO)) {
+                    insertBackup(timeCounter);
+                }
+
                 insertMultipleRest(stack);
             }
 
