@@ -1,0 +1,72 @@
+//------------------------------------------------------------------------------------------------//
+//                                                                                                //
+//                               M e a s u r e R h y t h m T e s t                                //
+//                                                                                                //
+//------------------------------------------------------------------------------------------------//
+// <editor-fold defaultstate="collapsed" desc="hdr">
+//
+//  Copyright © Audiveris 2026. All rights reserved.
+//
+//  This program is free software: you can redistribute it and/or modify it under the terms of the
+//  GNU Affero General Public License as published by the Free Software Foundation, either version
+//  3 of the License, or (at your option) any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+//  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//  See the GNU Affero General Public License for more details.
+//
+//  You should have received a copy of the GNU Affero General Public License along with this
+//  program.  If not, see <http://www.gnu.org/licenses/>.
+//------------------------------------------------------------------------------------------------//
+// </editor-fold>
+package org.audiveris.omr.sheet.rhythm;
+
+import org.audiveris.omr.math.Rational;
+import org.audiveris.omr.sheet.rhythm.MeasureRhythm.Quality;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * Unit tests for the choice between two readings of the same measure.
+ */
+public class MeasureRhythmTest
+{
+    //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Rational NONE = Rational.ZERO;
+
+    private static final Rational EIGHTH = new Rational(1, 8);
+
+    //~ Methods ------------------------------------------------------------------------------------
+
+    /** A correct reading always wins. */
+    @Test
+    public void testIsBetterThan_correct ()
+    {
+        final Quality correct = new Quality(true, 0, NONE);
+        final Quality wrong = new Quality(false, 0, EIGHTH);
+        assertTrue(correct.isBetterThan(wrong));
+        assertFalse(wrong.isBetterThan(correct));
+    }
+
+    /** Fewer chords left over, or a shorter excess, with nothing worse. */
+    @Test
+    public void testIsBetterThan_onOneCriterion ()
+    {
+        final Quality ref = new Quality(false, 3, EIGHTH);
+        assertTrue(new Quality(false, 1, EIGHTH).isBetterThan(ref));
+        assertTrue(new Quality(false, 3, NONE).isBetterThan(ref));
+    }
+
+    /** Neither the same quality nor a mixed result is better. */
+    @Test
+    public void testIsBetterThan_sameOrMixed ()
+    {
+        final Quality ref = new Quality(false, 3, EIGHTH);
+        assertFalse(new Quality(false, 3, EIGHTH).isBetterThan(ref));
+        assertFalse(new Quality(false, 4, NONE).isBetterThan(ref));
+        assertFalse(new Quality(false, 1, new Rational(1, 4)).isBetterThan(ref));
+    }
+}

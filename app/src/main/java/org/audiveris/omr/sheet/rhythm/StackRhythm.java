@@ -24,6 +24,7 @@ package org.audiveris.omr.sheet.rhythm;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Staff;
+import org.audiveris.omr.sheet.rhythm.MeasureRhythm.Quality;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.util.Translator;
 
@@ -133,22 +134,7 @@ public class StackRhythm
 
         // Process measure by measure
         for (Measure measure : stack.getMeasures()) {
-            boolean measureOk = new MeasureRhythm(measure).process();
-
-            if (mayContinueTuplets(
-                    measureOk,
-                    implicitTuplets,
-                    hasExplicitTuplets(measure),
-                    hasTuplets(measure.getPrecedingInPage()))) {
-                // Tuplets printed without their sign, as the continuation of signed ones?
-                if (new MeasureRhythm(measure, true).process()) {
-                    logger.debug("{} read with implicit tuplets", measure);
-                    measureOk = true;
-                } else {
-                    // No better, so back to the plain reading
-                    measureOk = new MeasureRhythm(measure, false).process();
-                }
-            }
+            final boolean measureOk = processMeasure(measure);
 
             if (!measureOk) {
                 measure.setAbnormal(true);
@@ -283,6 +269,62 @@ public class StackRhythm
                 }
             }
         }
+    }
+
+    //----------------//
+    // processMeasure //
+    //----------------//
+    /**
+     * Determine the rhythm of one measure of the stack.
+     * <p>
+     * When the plain reading is not correct, the measure may contain tuplets with no printed sign.
+     * If so, other readings are tried, and the best one is kept.
+     *
+     * @param measure the measure to process
+     * @return true if the measure is correct
+     */
+    private boolean processMeasure (Measure measure)
+    {
+        if (new MeasureRhythm(measure).process()) {
+            return true;
+        }
+
+        if (implicitTuplets) {
+            return false; // Implicit tuplets have just been tried
+        }
+
+        // Beam groups that look like tuplets?
+        final Quality plain = Quality.of(measure, false);
+        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure);
+
+        if ((beamed != null) && beamed.ok()) {
+            logger.debug("{} read with beam groups as tuplets", measure);
+
+            return true;
+        }
+
+        // Tuplets printed without their sign, as the continuation of signed ones?
+        if (mayContinueTuplets(
+                false,
+                false,
+                hasExplicitTuplets(measure),
+                hasTuplets(measure.getPrecedingInPage()))) {
+            if (new MeasureRhythm(measure, true).process()) {
+                logger.debug("{} read with implicit tuplets", measure);
+
+                return true;
+            }
+        }
+
+        // No correct reading, so back to the best one
+        if ((beamed != null) && beamed.isBetterThan(plain)) {
+            logger.debug("{} beam groups as tuplets: {} vs {}", measure, beamed, plain);
+            MeasureRhythm.processWithBeamTuplets(measure);
+
+            return false;
+        }
+
+        return new MeasureRhythm(measure, false).process();
     }
 
     //---------//

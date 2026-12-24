@@ -112,6 +112,9 @@ public class MeasureRhythm
     /** Switch for support of implicit tuplet signs. */
     private final boolean implicitTuplets;
 
+    /** True to first assign tuplets to the beam groups that look like tuplets. */
+    private final boolean beamTuplets;
+
     /** Companion in charge of chords relationships and narrow slots. */
     private SlotsRetriever narrowSlotsRetriever;
 
@@ -143,15 +146,31 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
+        this(measure, implicitTuplets, false);
+    }
+
+    /**
+     * Creates a new <code>MeasureRhythm</code> object.
+     *
+     * @param measure         the measure to process
+     * @param implicitTuplets true to look for tuplets that have no printed sign, wherever times
+     *                        disagree
+     * @param beamTuplets     true to first assign tuplets to the beam groups that look like tuplets
+     */
+    private MeasureRhythm (Measure measure,
+                           boolean implicitTuplets,
+                           boolean beamTuplets)
+    {
         this.measure = measure;
         this.implicitTuplets = implicitTuplets;
+        this.beamTuplets = beamTuplets;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
         final Scale scale = sheet.getScale();
         voiceDistance = part.isMerged() ? new VoiceDistance.Merged(scale)
                 : new VoiceDistance.Separated(scale);
-        tupletGenerator = implicitTuplets ? new TupletGenerator(measure) : null;
+        tupletGenerator = (implicitTuplets || beamTuplets) ? new TupletGenerator(measure) : null;
     }
 
     //~ Methods ------------------------------------------------------------------------------------
@@ -557,6 +576,10 @@ public class MeasureRhythm
         clearInterleavedRests();
         detectInterleavedRests();
 
+        if (beamTuplets && tupletGenerator.generateBeamTuplets().isEmpty()) {
+            return false; // Nothing to try
+        }
+
         // Second pass can be used only when implicit tuplets option is enabled
         for (int pass = 1;; pass++) {
             logger.debug("\n{} pass {}", measure, pass);
@@ -627,6 +650,48 @@ public class MeasureRhythm
         }
 
         return finalCheck();
+    }
+
+    //------------------------//
+    // processWithBeamTuplets //
+    //------------------------//
+    /**
+     * Process a measure where the beam groups that look like tuplets are taken as tuplets
+     * with no printed sign, all other chords being read as usual.
+     * <p>
+     * This reading makes sense only if every voice that got such tuplets exactly fills the
+     * expected duration of the measure.
+     *
+     * @param measure the measure to process
+     * @return the quality of this reading, or null if it does not make sense
+     */
+    static Quality processWithBeamTuplets (Measure measure)
+    {
+        final Rational expected = measure.getStack().getExpectedDuration();
+
+        if (expected == null) {
+            return null;
+        }
+
+        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true);
+        final boolean ok = rhythm.process();
+        final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
+
+        if (tuplets.isEmpty()) {
+            return null;
+        }
+
+        for (TupletInter tuplet : tuplets) {
+            for (AbstractChordInter ch : tuplet.getChords()) {
+                final Voice voice = ch.getVoice();
+
+                if ((voice == null) || !expected.equals(voice.getLastChord().getEndTime())) {
+                    return null;
+                }
+            }
+        }
+
+        return Quality.of(measure, ok);
     }
 
     //-----------------------//
@@ -830,6 +895,69 @@ public class MeasureRhythm
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
+
+    //---------//
+    // Quality //
+    //---------//
+    /**
+     * How good a reading of a measure is.
+     *
+     * @param ok       true if the measure is correct
+     * @param unplaced number of chords with no voice or no time offset
+     * @param excess   the longest time by which a voice exceeds the measure, or zero
+     */
+    record Quality(boolean ok,
+                   int unplaced,
+                   Rational excess)
+    {
+        /**
+         * Measure the quality of the current reading of a measure.
+         *
+         * @param measure the measure, already processed
+         * @param ok      true if the measure is correct
+         * @return the reading quality
+         */
+        static Quality of (Measure measure,
+                           boolean ok)
+        {
+            final Rational expected = measure.getStack().getExpectedDuration();
+            int unplaced = 0;
+            Rational excess = Rational.ZERO;
+
+            for (AbstractChordInter ch : measure.getStandardChords()) {
+                if ((ch.getVoice() == null) || (ch.getTimeOffset() == null)) {
+                    unplaced++;
+                } else if ((expected != null) && !ch.isMeasureRest()) {
+                    final Rational over = ch.getEndTime().minus(expected);
+
+                    if (over.compareTo(excess) > 0) {
+                        excess = over;
+                    }
+                }
+            }
+
+            return new Quality(ok, unplaced, excess);
+        }
+
+        /**
+         * Report whether this reading is better than the other one: at least as good on both
+         * criteria, and strictly better on one.
+         *
+         * @param that the other reading
+         * @return true if better
+         */
+        boolean isBetterThan (Quality that)
+        {
+            if (ok != that.ok) {
+                return ok;
+            }
+
+            final int cmp = excess.compareTo(that.excess);
+
+            return (unplaced <= that.unplaced) && (cmp <= 0)
+                    && ((unplaced < that.unplaced) || (cmp < 0));
+        }
+    }
 
     //------------//
     // SlotMapper //

@@ -26,6 +26,7 @@ import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
 import static org.audiveris.omr.math.Rational.ONE_OVER_FOUR;
 import static org.audiveris.omr.math.Rational.THREE_OVER_TWO;
+import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sig.SIGraph;
@@ -294,6 +295,59 @@ public class TupletGenerator
         return created;
     }
 
+    //---------------------//
+    // generateBeamTuplets //
+    //---------------------//
+    /**
+     * Generate implicit tuplets only for the beam groups of the measure that look like tuplets,
+     * regardless of any time offset.
+     * <p>
+     * Tuplets printed without their sign come in runs.
+     * So, nothing is generated for a single group of 3 chords, which is more likely due to
+     * a beam not recognized.
+     *
+     * @return the generated implicit tuplets, perhaps none
+     * @see #isTupletRun
+     */
+    public List<TupletInter> generateBeamTuplets ()
+    {
+        final AbstractTimeInter timeSig = measure.getStack().getCurrentTimeSignature();
+        final boolean compound = (timeSig != null) && isCompound(timeSig.getTimeRational());
+        final List<List<AbstractChordInter>> runs = new ArrayList<>();
+        int total = 0;
+
+        for (BeamGroupInter beamGroup : measure.getBeamGroups()) {
+            final List<AbstractChordInter> chords = beamGroup.getChords();
+            final List<Rational> durations = new ArrayList<>();
+            boolean eligible = true;
+
+            for (AbstractChordInter ch : chords) {
+                eligible &= (ch.getMeasure() == measure) && !ch.hasTuplet();
+                durations.add(ch.getDurationSansTuplet());
+            }
+
+            if (eligible && isTupletRun(durations, compound)) {
+                runs.add(chords);
+                total += chords.size();
+            }
+        }
+
+        final List<TupletInter> created = new ArrayList<>();
+
+        if (total >= 6) {
+            for (List<AbstractChordInter> chords : runs) {
+                // One sign for 3 chords, otherwise one sign for every 6 chords
+                final int count = Math.min(chords.size(), 6);
+
+                for (int i = 0; i < chords.size(); i += count) {
+                    created.add(generateOneTuplet(chords.subList(i, i + count)));
+                }
+            }
+        }
+
+        return created;
+    }
+
     //-------------------//
     // generateOneTuplet //
     //-------------------//
@@ -391,6 +445,58 @@ public class TupletGenerator
         }
 
         return tuplets;
+    }
+
+    //------------//
+    // isCompound //
+    //------------//
+    /**
+     * Report whether the time signature is a compound one, whose beat is split in three.
+     *
+     * @param time the signature rational, null if not known
+     * @return true for 3/8, 6/8, 9/8, 12/8, 6/16, etc
+     */
+    static boolean isCompound (TimeRational time)
+    {
+        return (time != null) && (time.den >= 8) && ((time.num % 3) == 0);
+    }
+
+    //-------------//
+    // isTupletRun //
+    //-------------//
+    /**
+     * Report whether the chords of one beam group can be read as a run of tuplets.
+     * <p>
+     * This is so for 3, 6 or 12 chords (or interleaved rests) of the same plain duration.
+     * In a compound time signature, a group that fills whole beats is a normal one.
+     *
+     * @param durations the chords durations, with no tuplet effect
+     * @param compound  true for a compound time signature
+     * @return true if so
+     */
+    static boolean isTupletRun (List<Rational> durations,
+                                boolean compound)
+    {
+        final int size = durations.size();
+
+        if ((size != 3) && (size != 6) && (size != 12)) {
+            return false;
+        }
+
+        final Rational first = durations.get(0);
+
+        if ((first == null) || (first.num != 1)) {
+            return false; // Dotted value
+        }
+
+        for (Rational duration : durations) {
+            if (!first.equals(duration)) {
+                return false;
+            }
+        }
+
+        // Compound beat is at least 3/8 for x/8 signatures
+        return !compound || (first.times(size).compareTo(new Rational(3, 8)) < 0);
     }
 
     //-------------------//
