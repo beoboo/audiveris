@@ -1363,7 +1363,9 @@ public class KeyInter
                     break; // Since the sequence is sorted by abscissa
                 }
 
-                if (GeoUtil.iou(leftBox, rightBox) >= minOverlapIou) {
+                // A false candidate may also enclose two or more adjacent signs
+                if (GeoUtil.iou(leftBox, rightBox) >= minOverlapIou //
+                        || leftBox.contains(rightBox) || rightBox.contains(leftBox)) {
                     // We have an overlap, we keep the best graded candidate
                     if (left.getGrade() >= right.getGrade()) {
                         alters.remove(j--);
