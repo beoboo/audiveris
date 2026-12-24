@@ -171,6 +171,37 @@ public enum TextRole
 
     //~ Static Methods -----------------------------------------------------------------------------
 
+    //--------------//
+    // isHeaderLine //
+    //--------------//
+    /**
+     * Tell whether a line found close above the first staff of a page belongs to the page
+     * header rather than to the music.
+     * <p>
+     * A direction (tempo, mood) starts near the left end of the staff. A line in tall letters
+     * that is centered on the page or on the staves is a line of the header (a subtitle, a
+     * composer name under the title, a piece number) which the layout brought close to the
+     * staff. What it says is not known, so it is left with no precise role and gets exported as
+     * a plain credit, not as words attached to a measure.
+     *
+     * @param highText   true if the line is as tall as a title
+     * @param centerX    abscissa of the line center
+     * @param pageCenter abscissa of the page center
+     * @param staffMidX  abscissa of the staff middle
+     * @param maxDx      maximum abscissa distance to either center, in pixels
+     * @return true for a header line
+     */
+    static boolean isHeaderLine (boolean highText,
+                                 int centerX,
+                                 int pageCenter,
+                                 int staffMidX,
+                                 int maxDx)
+    {
+        return highText //
+                && ((Math.abs(centerX - pageCenter) <= maxDx) //
+                        || (Math.abs(centerX - staffMidX) <= maxDx));
+    }
+
     //-------//
     // guess //
     //-------//
@@ -303,6 +334,14 @@ public enum TextRole
                     } else if (closeToStaff) {
                         if (isAllChords) {
                             return ChordName;
+                        } else if (isHeaderLine(
+                                highText,
+                                box.x + (box.width / 2),
+                                pageCenter,
+                                staffMidX,
+                                scale.toPixels(constants.maxHeaderCenterDx))) {
+                            // A subtitle, a composer or a number, set right above the staff
+                            return UnknownRole;
                         } else {
                             return Direction;
                         }
@@ -397,6 +436,10 @@ public enum TextRole
         private final Scale.Fraction maxCenterDx = new Scale.Fraction(
                 30,
                 "Maximum horizontal distance around center of page");
+
+        private final Scale.Fraction maxHeaderCenterDx = new Scale.Fraction(
+                2,
+                "Maximum horizontal distance around center for a header line close to staff");
 
         private final Scale.Fraction maxShortLength = new Scale.Fraction(
                 35,
