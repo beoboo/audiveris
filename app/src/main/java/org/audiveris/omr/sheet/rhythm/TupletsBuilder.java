@@ -150,7 +150,7 @@ public class TupletsBuilder
      * stemmed like the chord closest to the sign.
      * <p>
      * The sign stands beyond the ends of the run chords, and a run whose chords are not all
-     * beamed needs a bracket around the sign.
+     * beamed needs a bracket around the sign. A sign with no bracket stands close to its run.
      *
      * @param tuplet     underlying tuplet sign
      * @param candidates the chords candidates, ordered by euclidean distance to sign
@@ -195,7 +195,8 @@ public class TupletsBuilder
 
         Collections.sort(row, Inters.byCenterAbscissa);
 
-        final List<AbstractChordInter> best = bestRun(row, tuplet, hasBracket(tuplet));
+        final int maxGap = stack.getSystem().getSheet().getScale().toPixels(constants.maxSignGap);
+        final List<AbstractChordInter> best = bestRun(row, tuplet, hasBracket(tuplet), maxGap);
 
         if (best == null) {
             logger.debug("{} no run of chords adds up to its count", tuplet);
@@ -333,6 +334,54 @@ public class TupletsBuilder
         };
     }
 
+    //----------//
+    // boundsOf //
+    //----------//
+    /**
+     * Report the bounds of the chords of a run.
+     *
+     * @param run the run of chords
+     * @return the box of each chord
+     */
+    private static List<Rectangle> boundsOf (List<AbstractChordInter> run)
+    {
+        final List<Rectangle> boxes = new ArrayList<>();
+
+        for (AbstractChordInter chord : run) {
+            boxes.add(chord.getBounds());
+        }
+
+        return boxes;
+    }
+
+    //-------------//
+    // verticalGap //
+    //-------------//
+    /**
+     * Report the vertical gap between a tuplet sign and the closest of its chords.
+     * <p>
+     * A number printed with no bracket stands right next to the beam (or the heads) of its
+     * group. Farther away, a digit-like shape is something else, typically a letter of a word
+     * that OCR did not read ("cresc." between the staves gave a "6" and a "3").
+     *
+     * @param sign   the bounds of the sign
+     * @param chords the bounds of the chords
+     * @return the gap in pixels, zero if the sign overlaps a chord vertically
+     */
+    static int verticalGap (Rectangle sign,
+                            List<Rectangle> chords)
+    {
+        int gap = Integer.MAX_VALUE;
+
+        for (Rectangle box : chords) {
+            final int above = box.y - (sign.y + sign.height); // Sign above chord
+            final int below = sign.y - (box.y + box.height); // Sign below chord
+            gap = Math.min(gap, Math.max(0, Math.max(above, below)));
+        }
+
+        return gap;
+    }
+
     //-----------//
     // beamGroup //
     //-----------//
@@ -367,13 +416,16 @@ public class TupletsBuilder
      * @param row       the candidate chords, ordered by abscissa
      * @param tuplet    the tuplet sign
      * @param bracketed true if the sign has a bracket
+     * @param maxGap    maximum vertical gap, in pixels, between a sign with no bracket and its run
      * @return the best run, or null if no run makes up the tuplet
      */
     private static List<AbstractChordInter> bestRun (List<AbstractChordInter> row,
                                                      TupletInter tuplet,
-                                                     boolean bracketed)
+                                                     boolean bracketed,
+                                                     int maxGap)
     {
         final Point sign = tuplet.getCenter();
+        final Rectangle signBox = tuplet.getBounds();
         final int count = expectedCount(tuplet.getShape());
         final Rational factor = tuplet.getDurationFactor();
         final int maxChords = count * constants.maxChordsPerItem.getValue();
@@ -409,7 +461,9 @@ public class TupletsBuilder
                         total,
                         count) && respectsBeamGroup(row, first, last, factor) && standsBeyond(
                                 sign,
-                                run) && (bracketed || isBeamed(run))) {
+                                run) && (bracketed || (isBeamed(run) && (verticalGap(
+                                        signBox,
+                                        boundsOf(run)) <= maxGap)))) {
                     bestOffset = offset;
                     best = run;
                 }
@@ -922,6 +976,10 @@ public class TupletsBuilder
         private final Constant.Ratio maxSignOffset = new Constant.Ratio(
                 0.25,
                 "Maximum abscissa offset of the sign from the middle of its chords, per run width");
+
+        private final Scale.Fraction maxSignGap = new Scale.Fraction(
+                2.0,
+                "Maximum vertical gap between a tuplet sign with no bracket and its chords");
 
         private final Constant.Double maxRestPitchAway = new Constant.Double(
                 "PitchPosition",
