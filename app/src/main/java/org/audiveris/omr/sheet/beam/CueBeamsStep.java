@@ -46,11 +46,11 @@ import java.util.List;
  * Class <code>CueBeamsStep</code> implements <b>CUE_BEAMS</b> step, which attempts to
  * retrieve small beams for cue notes.
  * <p>
- * This step is effective only if both following conditions are met:
- * <ol>
- * <li>The switch {@link ProcessingSwitch#smallHeads} is set.
- * <li>No small beam height has been set (either detected by SCALE step or manually set by end-user)
- * </ol>
+ * Small beams are looked up around the small black heads, which are always retrieved since they
+ * are the heads of grace notes, whatever the switch {@link ProcessingSwitch#smallHeads}.
+ * <p>
+ * This step is effective only if no small beam height has been set (either detected by SCALE step
+ * or manually set by end-user).
  *
  * @author Hervé Bitteur
  */
@@ -81,11 +81,6 @@ public class CueBeamsStep
     protected Context doProlog (Sheet sheet)
     {
         // Check whether we have to effectively run this step
-        if (!sheet.getStub().getProcessingSwitches().getValue(ProcessingSwitch.smallHeads)) {
-            logger.info(ct.trans("cue.beams.skipped.heads"));
-            return null;
-        }
-
         if (sheet.getScale().getSmallBeamScale() != null) {
             logger.info(ct.trans("cue.beams.skipped.beams"));
             return null;

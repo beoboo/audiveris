@@ -85,6 +85,7 @@ import org.audiveris.omr.sig.inter.RepeatDotInter;
 import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.SmallBeamInter;
+import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.SmallFlagInter;
 import org.audiveris.omr.sig.inter.StaffBarlineInter;
 import org.audiveris.omr.sig.inter.StemInter;
@@ -154,6 +155,14 @@ public class InterFactory
     /** All system head-based chords, ordered by abscissa. */
     private final List<Inter> systemHeadChords;
 
+    /**
+     * The system head-based chords that a rest cannot be stuck to, ordered by abscissa.
+     * <p>
+     * These are the head chords, except the small chords that nothing confirms yet: such a chord
+     * may be a piece of the very rest being evaluated (the bulb and the stroke of a quarter rest).
+     */
+    private final List<Inter> restNeighbors;
+
     /** All system rests, ordered by abscissa. */
     private List<Inter> systemRests;
 
@@ -194,6 +203,14 @@ public class InterFactory
         dotFactory = new DotFactory(this, system);
 
         switches = system.getSheet().getStub().getProcessingSwitches();
+
+        if (switches.getValue(ProcessingSwitch.smallHeads)) {
+            restNeighbors = systemHeadChords;
+        } else {
+            restNeighbors = new ArrayList<>(systemHeadChords);
+            restNeighbors.removeIf(
+                    chord -> (chord instanceof SmallChordInter small) && !small.isConfirmedGrace());
+        }
     }
 
     //~ Methods ------------------------------------------------------------------------------------
@@ -374,7 +391,7 @@ public class InterFactory
             case ONE_32ND_REST:
             case ONE_64TH_REST:
             case ONE_128TH_REST:
-                return RestInter.createValid(glyph, shape, grade, system, systemHeadChords);
+                return RestInter.createValid(glyph, shape, grade, system, restNeighbors);
 
             // Tuplets
             case TUPLET_THREE:

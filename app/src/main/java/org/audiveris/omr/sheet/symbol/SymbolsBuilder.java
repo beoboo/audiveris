@@ -33,15 +33,25 @@ import org.audiveris.omr.glyph.GlyphLink;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.AbstractBeamInter;
+import org.audiveris.omr.sig.inter.AbstractChordInter;
+import org.audiveris.omr.sig.inter.HeadChordInter;
+import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
+import org.audiveris.omr.sig.inter.StemInter;
+import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
+import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.util.Dumping;
 import org.audiveris.omr.util.Navigable;
 import org.audiveris.omr.util.StopWatch;
@@ -56,6 +66,7 @@ import org.slf4j.LoggerFactory;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -97,6 +108,9 @@ public class SymbolsBuilder
 
     /** Areas where fine glyphs may be needed. */
     private final List<Rectangle> fineBoxes = new ArrayList<>();
+
+    /** All the symbol interpretations created by this builder. */
+    private final List<Inter> symbols = new ArrayList<>();
 
     /** Scale-dependent global constants. */
     private final Parameters params;
@@ -176,6 +190,10 @@ public class SymbolsBuilder
         watch.start("processClusters");
         processClusters(systemGraph);
 
+        // Small chords which nothing confirms as grace chords
+        watch.start("settleSmallChords");
+        settleSmallChords();
+
         if (constants.printWatch.isSet()) {
             watch.print();
         }
@@ -208,13 +226,14 @@ public class SymbolsBuilder
             return;
         }
 
-        final Evaluation[] evals = poolClefSizes(
-                classifier.evaluate(
-                        glyph,
-                        system,
-                        constants.maxEvaluationCount.getValue(),
-                        Grades.symbolMinGrade,
-                        EnumSet.of(Classifier.Condition.CHECKED)));
+        final Evaluation[] evals = poolFlagSizes(
+                poolClefSizes(
+                        classifier.evaluate(
+                                glyph,
+                                system,
+                                constants.maxEvaluationCount.getValue(),
+                                Grades.symbolMinGrade,
+                                EnumSet.of(Classifier.Condition.CHECKED))));
 
         // Create one interpretation for each acceptable evaluation
         final SIGraph sig = system.getSig();
@@ -231,6 +250,7 @@ public class SymbolsBuilder
                     }
 
                     createdInters.add(created);
+                    symbols.add(created);
                 }
             } catch (Exception ex) {
                 logger.warn(ct.trans("error.in.glyph.evaluation", ex), ex);
@@ -283,6 +303,63 @@ public class SymbolsBuilder
         }
 
         return kept.toArray(new Evaluation[0]);
+    }
+
+    //---------------//
+    // poolFlagSizes //
+    //---------------//
+    /**
+     * Let the small flags benefit from the grade the classifier gave to the standard single
+     * flag of the same direction.
+     * <p>
+     * A flag is small because it is on the stem of a small head, and only there can a small flag
+     * be linked. So, when the classifier hesitates on the size (observed on the thin slashed flag
+     * of a grace note: FLAG_1 0.21 and SMALL_FLAG_SLASH 0.16), the grade given to the standard
+     * size also tells that the glyph is a flag, and it is added to the best small flag of the same
+     * direction. If the classifier proposed no small flag at all, a plain small flag is proposed
+     * with the grade of the standard one.
+     * <p>
+     * The standard flag is left untouched: on a standard stem, nothing changes.
+     *
+     * @param evals the evaluations for a glyph, by decreasing grade
+     * @return the evaluations, by decreasing grade
+     */
+    static Evaluation[] poolFlagSizes (Evaluation[] evals)
+    {
+        final List<Evaluation> list = new ArrayList<>(Arrays.asList(evals));
+        boolean modified = false;
+
+        for (boolean up : new boolean[] { true, false }) {
+            final Shape stdShape = up ? Shape.FLAG_1 : Shape.FLAG_1_DOWN;
+            final List<Shape> smallShapes = up ? ShapeSet.SmallFlagsUp : ShapeSet.SmallFlagsDown;
+            Evaluation std = null;
+            Evaluation small = null;
+
+            for (Evaluation eval : evals) {
+                if (eval.shape == stdShape) {
+                    std = eval;
+                } else if ((small == null) && smallShapes.contains(eval.shape)) {
+                    small = eval; // The best one, since evaluations are sorted
+                }
+            }
+
+            if (std != null) {
+                if (small != null) {
+                    small.grade = Math.min(1.0, small.grade + std.grade);
+                } else {
+                    list.add(new Evaluation(smallShapes.get(0), std.grade));
+                }
+
+                modified = true;
+            }
+        }
+
+        if (modified) {
+            list.sort( (e1,
+                        e2) -> Double.compare(e2.grade, e1.grade));
+        }
+
+        return list.toArray(new Evaluation[0]);
     }
 
     //--------------//
@@ -451,6 +528,235 @@ public class SymbolsBuilder
                     box.height);
             fineBoxes.add(fineBox);
         }
+    }
+
+    //-------------------//
+    // settleSmallChords //
+    //-------------------//
+    /**
+     * Settle the small chords which, once the flags are known, nothing confirms as grace chords.
+     * <p>
+     * Small black heads are always looked up, because they are the heads of grace notes.
+     * But the small template is small enough to fit a piece of a larger symbol, and a stem found
+     * nearby proves nothing. A grace note has a flag or a small beam.
+     * So, unless the {@link ProcessingSwitch#smallHeads} switch asks for any small note (cue
+     * notes), a small chord with neither flag nor beam is discarded, with its stem.
+     * The SYMBOLS filter has left the ink of these chords available, so that the symbol they may
+     * be a piece of (the bulb and the stroke of a quarter rest) could be recognized.
+     * <p>
+     * Whatever the switch, a small chord which shares a beam with a standard chord is turned into
+     * a standard chord.
+     */
+    private void settleSmallChords ()
+    {
+        final boolean keepAll = sheet.getStub().getProcessingSwitches().getValue(
+                ProcessingSwitch.smallHeads);
+        final SIGraph sig = system.getSig();
+
+        for (Inter inter : sig.inters(SmallChordInter.class)) {
+            final SmallChordInter small = (SmallChordInter) inter;
+
+            if (small.isRemoved()) {
+                continue;
+            }
+
+            final List<HeadInter> heads = new ArrayList<>();
+            small.getNotes().forEach(note -> heads.add((HeadInter) note));
+
+            // Whatever the switch, small chords and standard chords don't share a beam
+            if (isBeamedWithStandard(small)) {
+                toStandardChord(small, heads);
+
+                continue;
+            }
+
+            if (keepAll || small.isConfirmedGrace()) {
+                continue;
+            }
+
+            if (small.isVip()) {
+                logger.info("VIP unconfirmed {}", small);
+            }
+
+            final StemInter stem = small.getStem();
+
+            if (stem != null) {
+                removePartialSymbols(stem, heads);
+            }
+
+            heads.forEach(head -> head.remove());
+
+            if ((stem != null) && !stem.isRemoved() && stem.getHeads().isEmpty()) {
+                stem.remove();
+            }
+        }
+    }
+
+    //----------------------//
+    // isBeamedWithStandard //
+    //----------------------//
+    /**
+     * Report whether the provided small chord shares a beam with a standard chord.
+     *
+     * @param small the small chord to check
+     * @return true if so
+     */
+    private boolean isBeamedWithStandard (SmallChordInter small)
+    {
+        final SIGraph sig = system.getSig();
+        final StemInter stem = small.getStem();
+
+        if (stem == null) {
+            return false;
+        }
+
+        for (Relation rel : sig.getRelations(stem, BeamStemRelation.class)) {
+            final AbstractBeamInter beam = (AbstractBeamInter) sig.getOppositeInter(stem, rel);
+
+            for (AbstractChordInter chord : beam.getChords()) {
+                if (!(chord instanceof SmallChordInter)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    //--------//
+    // coreOf //
+    //--------//
+    /**
+     * Report the central half, in width and in height, of the provided box.
+     *
+     * @param box the provided box
+     * @return the core rectangle, at least one pixel wide and high
+     */
+    static Rectangle coreOf (Rectangle box)
+    {
+        final int dx = box.width / 4;
+        final int dy = box.height / 4;
+
+        return new Rectangle(
+                box.x + dx,
+                box.y + dy,
+                Math.max(1, box.width - (2 * dx)),
+                Math.max(1, box.height - (2 * dy)));
+    }
+
+    //----------------------//
+    // removePartialSymbols //
+    //----------------------//
+    /**
+     * Remove the symbols built with the stem ink of a small chord to be discarded, but
+     * without the ink of its heads.
+     * <p>
+     * The ink of such a chord was offered to symbol recognition in pieces: head, stem and what
+     * remains around. Recognized as a whole, it is the symbol the chord was a piece of (a quarter
+     * rest for example) and this symbol is kept.
+     * But a symbol made of the stem and of other pieces without the head (a "flat" made of the
+     * stem and the flag of a grace note not read as such) is a mere artifact of this split.
+     *
+     * @param stem  the stem of the small chord
+     * @param heads the heads of the small chord
+     */
+    private void removePartialSymbols (StemInter stem,
+                                       List<HeadInter> heads)
+    {
+        final Rectangle stemBox = stem.getBounds();
+
+        for (Inter symbol : symbols) {
+            final Glyph glyph = symbol.getGlyph();
+
+            if (symbol.isRemoved() || (glyph == null) || !glyph.intersects(stemBox)) {
+                continue;
+            }
+
+            if (!coversHeads(glyph.getBounds(), heads)) {
+                if (symbol.isVip() || stem.isVip()) {
+                    logger.info("VIP {} removed with unconfirmed small {}", symbol, stem);
+                }
+
+                symbol.remove();
+            }
+        }
+    }
+
+    //-------------//
+    // coversHeads //
+    //-------------//
+    /**
+     * Tell whether the provided symbol box covers the core of every provided head.
+     *
+     * @param box   the bounds of a symbol glyph
+     * @param heads the heads to check
+     * @return true if so
+     */
+    private static boolean coversHeads (Rectangle box,
+                                        List<HeadInter> heads)
+    {
+        for (HeadInter head : heads) {
+            if (!box.contains(coreOf(head.getBounds()))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //-----------------//
+    // toStandardChord //
+    //-----------------//
+    /**
+     * Replace a small chord by a standard chord with the same heads and stem.
+     *
+     * @param small the small chord to replace
+     * @param heads the heads of the small chord
+     */
+    private void toStandardChord (SmallChordInter small,
+                                  List<HeadInter> heads)
+    {
+        final SIGraph sig = system.getSig();
+        final StemInter stem = small.getStem();
+        final Measure measure = small.getMeasure();
+        final HeadChordInter chord = new HeadChordInter(null);
+        sig.addVertex(chord);
+
+        heads.forEach(head -> small.removeMember(head));
+        small.remove();
+
+        if (stem != null) {
+            chord.setStem(stem);
+        }
+
+        for (HeadInter head : heads) {
+            head.renameShapeAs(standardOf(head.getShape()));
+            chord.addMember(head);
+        }
+
+        if ((measure != null) && (chord.getMeasure() == null)) {
+            measure.addInter(chord);
+        }
+    }
+
+    //------------//
+    // standardOf //
+    //------------//
+    /**
+     * Report the standard size shape of a small head shape.
+     *
+     * @param shape a head shape
+     * @return the shape of the same head in standard size, or the provided shape if not small
+     */
+    static Shape standardOf (Shape shape)
+    {
+        return switch (shape) {
+            case NOTEHEAD_BLACK_SMALL -> Shape.NOTEHEAD_BLACK;
+            case NOTEHEAD_VOID_SMALL -> Shape.NOTEHEAD_VOID;
+            case WHOLE_NOTE_SMALL -> Shape.WHOLE_NOTE;
+            case BREVE_SMALL -> Shape.BREVE;
+            default -> shape;
+        };
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------

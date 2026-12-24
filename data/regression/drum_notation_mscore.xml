@@ -959,7 +959,7 @@
         <tie type="start"></tie>
         <instrument id="P1-I38"></instrument>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="8">up</stem>
         <notations>
           <tied type="start" orientation="under"></tied>
@@ -1047,7 +1047,7 @@
         <tie type="start"></tie>
         <instrument id="P1-I38"></instrument>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="8">up</stem>
         <notations>
           <tied type="start" orientation="under"></tied>
@@ -1090,7 +1090,7 @@
         <tie type="start"></tie>
         <instrument id="P1-I43"></instrument>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="0">up</stem>
         <notations>
           <tied type="start" orientation="under"></tied>

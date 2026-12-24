@@ -72,12 +72,28 @@ notably:
 | [X] 1-line percussion staves | Oval |
 | [X] 5-line standard staves   | Oval |
 | [X] 5-line unpitched percussion staves | Drum notation |
-| [X] Small heads | Small oval |
+| [X] Small heads | Small oval (the small black oval is considered anyway, see below) |
 | [X] Cross note heads  | Crossed oval |
 
 Within the shapes selection, specific processing is made for:
 - Stem-based heads -- they are imposed near a stem seed
 - Heads with a hollow part -- they are slightly boosted compared to the filled ones
+- Small black heads -- they are the heads of grace notes, so they are looked up even when
+  the "Small heads" option is off, provided the image is fine enough (an interline of
+  18 pixels at least).
+  But the small template is small enough to fit a piece of a larger symbol:
+    - A small candidate needs a better match than a standard one.
+    - A small candidate which overlaps a standard candidate is kept only if it matches clearly
+      better. It never hides the standard candidate.
+    - Unless the "Small heads" option is set, a small candidate found on a beam hook does not
+      replace the hook.
+    - Unless the "Small heads" option is set, a small head is kept as a grace note only
+      if its stem carries a flag or a small beam.
+      A beam clearly thinner than the standard beams of the sheet counts as a small beam.
+      At the end of the [`STEMS` step](./stems.md), a small head is discarded unless its stem
+      has such a beam, or has no beam but some ink where a flag would be.
+      At the end of the [`SYMBOLS` step](./symbols.md), it is discarded if this ink was not
+      recognized as a flag.
 
 
 ### Head templates

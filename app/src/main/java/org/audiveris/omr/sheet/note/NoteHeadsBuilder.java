@@ -319,7 +319,40 @@ public class NoteHeadsBuilder
     //------------------//
     // aggregateMatches //
     //------------------//
+    /**
+     * Keep the best match for each location.
+     * <p>
+     * Small candidates and standard candidates are aggregated apart, so that a small candidate
+     * never hides a standard one at this stage: see {@link #purgeSizeTies(List)}.
+     *
+     * @param heads the candidates found by a scanner
+     * @return the best standard candidate and the best small candidate of each location
+     */
     private List<HeadInter> aggregateMatches (List<HeadInter> heads)
+    {
+        final List<HeadInter> filtered = new ArrayList<>();
+
+        for (boolean small : new boolean[] { false, true }) {
+            final List<HeadInter> sized = new ArrayList<>();
+
+            for (HeadInter head : heads) {
+                if (head.getShape().isSmallHead() == small) {
+                    sized.add(head);
+                }
+            }
+
+            if (!sized.isEmpty()) {
+                filtered.addAll(aggregateSizedMatches(sized));
+            }
+        }
+
+        return filtered;
+    }
+
+    //-----------------------//
+    // aggregateSizedMatches //
+    //-----------------------//
+    private List<HeadInter> aggregateSizedMatches (List<HeadInter> heads)
     {
         // Sort heads by decreasing grade, whatever their shape
         Collections.sort(heads, Inters.byReverseGrade);
@@ -427,6 +460,10 @@ public class NoteHeadsBuilder
                     (h1,
                      h2) -> pitchTieLoser((HeadInter) h1, (HeadInter) h2) != null,
                     true);
+
+            // A small and a standard candidate on the same ink are decided by their match
+            watch.start("Staff #" + staff.getId() + " size ties");
+            purgeSizeTies(ch);
 
             // Overlaps for current staff are formalized as exclusions
             watch.start("Staff #" + staff.getId() + " overlaps");
@@ -688,6 +725,12 @@ public class NoteHeadsBuilder
 
         // Is grade acceptable?
         if (grade < AbstractInter.getMinGrade()) {
+            return null;
+        }
+
+        // A small head needs a better match than a standard one: its template fits pieces
+        // of larger symbols, like the loop of a clef, which a stem then supports
+        if (shape.isSmallHead() && (grade < constants.minSmallHeadGrade.getValue())) {
             return null;
         }
 
@@ -1313,8 +1356,15 @@ public class NoteHeadsBuilder
         final double loweredGrade = head.getGrade() * (1 - constants.gradeMargin.getValue());
         final double xMax = box.getMaxX();
 
+        final boolean isSmall = head.getShape().isSmallHead();
+
         for (Inter comp : competitors) {
             if (!(comp instanceof HeadInter)) {
+                continue;
+            }
+
+            // Small and standard candidates are decided between them later
+            if (comp.getShape().isSmallHead() != isSmall) {
                 continue;
             }
 
@@ -1429,6 +1479,119 @@ public class NoteHeadsBuilder
         }
 
         return ch;
+    }
+
+    //-----------//
+    // isSizeTie //
+    //-----------//
+    /**
+     * Check whether the two provided candidates are a small head and a standard head which
+     * overlap.
+     *
+     * @param h1 a head candidate
+     * @param h2 another head candidate
+     * @return true if one is small, the other is not, and they overlap
+     */
+    private boolean isSizeTie (HeadInter h1,
+                               HeadInter h2)
+    {
+        return (h1.getStaff() == h2.getStaff()) //
+                && (h1.getShape().isSmallHead() != h2.getShape().isSmallHead()) //
+                && h1.overlaps(h2);
+    }
+
+    //---------------//
+    // purgeSizeTies //
+    //---------------//
+    /**
+     * Discard the small candidates which do not match clearly better than the standard
+     * candidates they overlap.
+     * <p>
+     * The small template fits in the corner of a standard head, right against its stem, and on a
+     * scan it can match there as well as the standard template matches the whole head.
+     * Left as mere overlapping candidates, the two would be decided later by their relations, and
+     * the stem supports the small candidate it touches better than the standard head.
+     * On the opposite, the standard template matches a real small head poorly, because most of
+     * its expected ink is missing.
+     * <p>
+     * So, a small candidate is kept only if it matches clearly better than every standard
+     * candidate it overlaps, otherwise it is discarded at once.
+     * The standard candidates are left untouched: against a small candidate which is kept, they
+     * are mere overlapping candidates, to be decided later as usual.
+     *
+     * @param heads the head candidates of a staff, ordered by abscissa (list is modified)
+     * @return the number of candidates discarded
+     */
+    private int purgeSizeTies (List<HeadInter> heads)
+    {
+        final double margin = constants.minSmallOverStandard.getValue();
+        final List<HeadInter> removed = new ArrayList<>();
+
+        for (int i = 0; i < heads.size(); i++) {
+            final HeadInter small = heads.get(i);
+
+            if (!small.getShape().isSmallHead()) {
+                continue;
+            }
+
+            // The standard candidates which overlap this small one
+            final Rectangle box = small.getBounds();
+            final List<HeadInter> rivals = new ArrayList<>();
+            double bestRival = 0;
+
+            for (HeadInter other : heads) {
+                final Rectangle otherBox = other.getBounds();
+
+                if ((otherBox.x + otherBox.width) <= box.x) {
+                    continue;
+                } else if (otherBox.x >= (box.x + box.width)) {
+                    break; // Heads are ordered by abscissa
+                }
+
+                if (!removed.contains(other) && box.intersects(otherBox) && isSizeTie(
+                        small,
+                        other)) {
+                    rivals.add(other);
+                    bestRival = Math.max(bestRival, other.getGrade());
+                }
+            }
+
+            if (rivals.isEmpty()) {
+                continue;
+            }
+
+            if (sizeTieLoser(small.getGrade(), bestRival, margin)) {
+                if (small.isVip()) {
+                    logger.info("VIP purged {} size tie with {}", small, rivals);
+                }
+
+                small.remove();
+                removed.add(small);
+            }
+        }
+
+        heads.removeAll(removed);
+
+        return removed.size();
+    }
+
+    //--------------//
+    // sizeTieLoser //
+    //--------------//
+    /**
+     * Tell whether a small candidate is to be discarded, because of a standard candidate which
+     * overlaps it.
+     *
+     * @param smallGrade grade of the small candidate
+     * @param largeGrade grade of the standard candidate
+     * @param margin     how much better the small candidate must be to be kept
+     * @return true to discard the small candidate
+     */
+    static boolean sizeTieLoser (double smallGrade,
+                                 double largeGrade,
+                                 double margin)
+    {
+        return (smallGrade - largeGrade) < margin;
     }
 
     //---------------//
@@ -1743,9 +1906,15 @@ public class NoteHeadsBuilder
      * purged.
      * <p>
      * Note that the areas of non-small beams were protected against creation of heads.
+     * <p>
+     * A small head candidate is a special case: its template easily matches within a beam hook,
+     * which is about as large. Unless the {@link ProcessingSwitch#smallHeads} switch is set, a
+     * small head is just a potential grace head, which cannot purge the hook: it is purged.
      */
     private void purgeSmallBeams ()
     {
+        final boolean keepSmallHeads = sheet.getStub().getProcessingSwitches().getValue(
+                ProcessingSwitch.smallHeads);
         final List<Inter> purgedBeams = new ArrayList<>();
         final List<Inter> purgedHeads = new ArrayList<>();
         final List<Inter> heads = sig.inters(HeadInter.class);
@@ -1768,7 +1937,10 @@ public class NoteHeadsBuilder
                 final Rectangle headBox = iHead.getBounds();
 
                 if (beamArea.intersects(headBox)) {
-                    if (iHead.getGrade() > beamGrade) {
+                    // A grace head candidate cannot challenge a beam hook, it matches within
+                    final boolean challenger = keepSmallHeads || !iHead.getShape().isSmallHead();
+
+                    if (challenger && (iHead.getGrade() > beamGrade)) {
                         iBeam.remove();
                         itb.remove();
                         purgedBeams.add(iBeam);
@@ -1928,6 +2100,14 @@ public class NoteHeadsBuilder
         private final Constant.Ratio stemLessBoost = new Constant.Ratio(
                 0, // Was 0.38,
                 "How much do we boost stem-less heads (always isolated)");
+
+        private final Constant.Ratio minSmallHeadGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade for a small (cue or grace) head candidate");
+
+        private final Constant.Ratio minSmallOverStandard = new Constant.Ratio(
+                0.15,
+                "How much better than a standard head on the same ink a small head must match");
 
         private final Constant.Ratio minWeakStemLessGrade = new Constant.Ratio(
                 0.3,

@@ -38,6 +38,7 @@ import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
 import org.audiveris.omr.sheet.PageCleaner;
 import org.audiveris.omr.sheet.Picture;
+import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -47,10 +48,12 @@ import org.audiveris.omr.sheet.ui.PixelBoard;
 import org.audiveris.omr.sheet.ui.ScrollImageView;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
+import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LyricItemInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
+import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.WordInter;
 import org.audiveris.omr.ui.BoardsPane;
@@ -276,6 +279,9 @@ public class SymbolsFilter
          */
         private List<Glyph> systemWeaks;
 
+        /** True when any small chord is kept (cue notes), with or without flag or beam. */
+        private final boolean keepSmallChords;
+
         /**
          * Creates a new <code>SymbolsEraser</code> object.
          *
@@ -288,6 +294,8 @@ public class SymbolsFilter
                         Sheet sheet)
         {
             super(buffer, g, sheet);
+            keepSmallChords = sheet.getStub().getProcessingSwitches().getValue(
+                    ProcessingSwitch.smallHeads);
         }
 
         //---------//
@@ -304,6 +312,22 @@ public class SymbolsFilter
         protected boolean canHide (Inter inter)
         {
             final double ctxGrade = inter.getBestGrade();
+
+            // A small chord with no beam is no certainty yet, it may be a piece of a symbol
+            if (!keepSmallChords) {
+                if (inter instanceof SmallChordInter small) {
+                    if (!small.isConfirmedGrace()) {
+                        return false;
+                    }
+                } else if (inter instanceof StemInter stem) {
+                    for (HeadChordInter chord : stem.getChords()) {
+                        if ((chord instanceof SmallChordInter small) && !small
+                                .isConfirmedGrace()) {
+                            return false;
+                        }
+                    }
+                }
+            }
 
             if (inter instanceof StemInter) {
                 return ctxGrade >= constants.minStemContextualGrade.getValue();

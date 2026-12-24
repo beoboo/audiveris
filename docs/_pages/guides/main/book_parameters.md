@@ -141,7 +141,10 @@ So it is safer to use them only when we have to.
 A switch can disable a feature for the OMR automatic recognition,
 but in most cases the feature remains available for manual user actions.
 
-* Potential presence of small note heads
+* Potential presence of small note heads  
+  Grace notes, drawn with a flag or with a small beam, are read whatever this switch
+  (on an image with an interline of 18 pixels at least).
+  The switch adds the other small notes: cue notes with a mere stem, small void heads.
 * Potential presence of small beams
 * Potential presence of cross note heads
 * Potential presence of tremolos

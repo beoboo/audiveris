@@ -122,6 +122,20 @@ public class GraceChordInter
         visitor.visit(this);
     }
 
+    //------------------//
+    // isConfirmedGrace //
+    //------------------//
+    /**
+     * A grace chord was recognized as a whole, flag included.
+     *
+     * @return true
+     */
+    @Override
+    public boolean isConfirmedGrace ()
+    {
+        return true;
+    }
+
     //---------------//
     // createMembers //
     //---------------//

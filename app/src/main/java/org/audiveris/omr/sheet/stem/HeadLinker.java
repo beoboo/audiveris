@@ -994,7 +994,8 @@ public class HeadLinker
 
                             // TODO: perhaps intersecting theoLine is too strict?
                             if (median.intersectsLine(theoLine)) {
-                                if (head.getShape().isSmallHead()) {
+                                if (head.getShape().isSmallHead() && !BeamLinker.isCueSized(
+                                        beam)) {
                                     // Exclude beam, stop just before group
                                     AbstractBeamInter b = (AbstractBeamInter) beams.get(0);
                                     final Line2D border = b.getBorder(vSide.opposite());

@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.stem;
 
+import ij.process.ByteProcessor;
+
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
@@ -28,9 +30,12 @@ import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.ShapeSet;
+import org.audiveris.omr.image.PixelSource;
 import org.audiveris.omr.math.AreaUtil;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.LineUtil;
+import org.audiveris.omr.sheet.Picture;
+import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
@@ -729,9 +734,139 @@ public class StemsRetriever
         inspectStems();
         linkStems();
         finalizeStems();
+        purgeBareSmallHeads();
 
         if (constants.printWatch.isSet()) {
             watch.print();
+        }
+    }
+
+    //----------//
+    // flagArea //
+    //----------//
+    /**
+     * Report the area where a flag is expected for a stem: on the right side of the stem,
+     * from the stem end which is away from the head.
+     *
+     * @param stemBox   the stem bounds
+     * @param headBelow true if the head is at the bottom of the stem
+     * @param width     the area width
+     * @param height    the area height (limited by the stem height)
+     * @return the area to check for flag ink
+     */
+    static Rectangle flagArea (Rectangle stemBox,
+                               boolean headBelow,
+                               int width,
+                               int height)
+    {
+        final int h = Math.min(height, stemBox.height);
+        final int y = headBelow ? stemBox.y : ((stemBox.y + stemBox.height) - h);
+
+        return new Rectangle(stemBox.x + stemBox.width, y, width, h);
+    }
+
+    //------------//
+    // hasFlagInk //
+    //------------//
+    /**
+     * Tell whether there is some ink where the flag of the provided stem would be.
+     *
+     * @param stem the stem to check
+     * @param head a head linked to the stem
+     * @param ink  the sheet image without staff lines
+     * @return true if enough ink is found
+     */
+    private boolean hasFlagInk (StemInter stem,
+                                HeadInter head,
+                                ByteProcessor ink)
+    {
+        final Rectangle stemBox = stem.getBounds();
+        final boolean headBelow = head.getCenter().y > (stemBox.y + (stemBox.height / 2));
+        final Rectangle area = flagArea(
+                stemBox,
+                headBelow,
+                params.flagAreaWidth,
+                params.flagAreaHeight).intersection(
+                        new Rectangle(0, 0, ink.getWidth(), ink.getHeight()));
+        int weight = 0;
+
+        for (int y = area.y; y < (area.y + area.height); y++) {
+            for (int x = area.x; x < (area.x + area.width); x++) {
+                if (ink.get(x, y) == PixelSource.FOREGROUND) {
+                    weight++;
+                }
+            }
+        }
+
+        return weight >= params.minFlagInkWeight;
+    }
+
+    //---------------------//
+    // purgeBareSmallHeads //
+    //---------------------//
+    /**
+     * Discard the small heads that nothing designates as grace notes.
+     * <p>
+     * Unless the {@link ProcessingSwitch#smallHeads} switch is set, a small head is looked up
+     * only as the head of a grace note, and a grace note has a flag or a small beam.
+     * The small template being small enough to match a piece of a larger symbol, even a piece
+     * of a standard head, a small head candidate is discarded right now, before it can compete
+     * with any other candidate, unless:
+     * <ul>
+     * <li>It is linked to a stem which is linked to a beam that accepts small heads,
+     * <li>Or it is linked to a stem with no beam, and there is some ink where the flag would be.
+     * Whether this ink is a flag is known in the SYMBOLS step.
+     * </ul>
+     * A stem left with neither head nor beam is discarded as well.
+     */
+    private void purgeBareSmallHeads ()
+    {
+        final Sheet sheet = system.getSheet();
+
+        if (sheet.getStub().getProcessingSwitches().getValue(ProcessingSwitch.smallHeads)) {
+            return;
+        }
+
+        final ByteProcessor ink = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+
+        for (Inter inter : sig.inters(HeadInter.class)) {
+            final HeadInter head = (HeadInter) inter;
+
+            if (!head.getShape().isSmallHead() || head.isRemoved()) {
+                continue;
+            }
+
+            final List<StemInter> stems = new ArrayList<>();
+            boolean designated = false;
+
+            for (Relation rel : sig.getRelations(head, HeadStemRelation.class)) {
+                final StemInter stem = (StemInter) sig.getOppositeInter(head, rel);
+                final Set<AbstractBeamInter> stemBeams = stem.getBeams();
+                stems.add(stem);
+
+                if (stemBeams.isEmpty()) {
+                    designated |= hasFlagInk(stem, head, ink);
+                } else {
+                    for (AbstractBeamInter beam : stemBeams) {
+                        designated |= BeamLinker.acceptsSmallHead(beam);
+                    }
+                }
+            }
+
+            if (!designated) {
+                if (head.isVip()) {
+                    logger.info("VIP no flag, no small beam for {}", head);
+                }
+
+                head.remove();
+
+                for (StemInter stem : stems) {
+                    if (!stem.isRemoved() && stem.getHeads().isEmpty() && stem.getBeams()
+                            .isEmpty()) {
+                        stem.remove();
+                    }
+                }
+            }
         }
     }
 
@@ -892,6 +1027,18 @@ public class StemsRetriever
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");
+
+        private final Scale.Fraction flagAreaWidth = new Scale.Fraction(
+                0.7,
+                "Width of the area checked for flag ink, on the right of a small head stem");
+
+        private final Scale.Fraction flagAreaHeight = new Scale.Fraction(
+                1.5,
+                "Height of the area checked for flag ink, from the stem end away from head");
+
+        private final Scale.AreaFraction minFlagInkWeight = new Scale.AreaFraction(
+                0.08,
+                "Minimum ink weight in the flag area of a small head stem");
 
         private final Scale.Fraction vicinityMargin = new Scale.Fraction(
                 1.0,
@@ -1260,6 +1407,12 @@ public class StemsRetriever
 
         final double artificialStemGrade;
 
+        final int flagAreaWidth;
+
+        final int flagAreaHeight;
+
+        final int minFlagInkWeight;
+
         /**
          * Creates a new Parameters object.
          *
@@ -1315,6 +1468,9 @@ public class StemsRetriever
             minLinkerLength = scale.toPixels(constants.minLinkerLength);
 
             artificialStemGrade = constants.artificialStemGrade.getValue();
+            flagAreaWidth = scale.toPixels(constants.flagAreaWidth);
+            flagAreaHeight = scale.toPixels(constants.flagAreaHeight);
+            minFlagInkWeight = scale.toPixels(constants.minFlagInkWeight);
 
             if (logger.isDebugEnabled()) {
                 new Dumping().dump(this);

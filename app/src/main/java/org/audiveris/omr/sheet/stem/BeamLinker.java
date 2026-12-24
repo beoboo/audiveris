@@ -776,6 +776,67 @@ public class BeamLinker
 
     //~ Static Methods -----------------------------------------------------------------------------
 
+    //------------------//
+    // acceptsSmallHead //
+    //------------------//
+    /**
+     * Tell whether the provided beam can be connected with a small head.
+     * <p>
+     * This is the case of a small beam, and of a standard beam which is as thin as a small one:
+     * the beams of grace notes are retrieved by the BEAMS step as (weak) standard beams when
+     * no small beam height is known.
+     *
+     * @param beam the beam to check
+     * @return true if so
+     */
+    public static boolean acceptsSmallHead (AbstractBeamInter beam)
+    {
+        return beam.isSmall() || allowSmallHeadOnStandardBeam() || isCueSized(beam);
+    }
+
+    //------------//
+    // isCueSized //
+    //------------//
+    /**
+     * Tell whether the provided beam is as thin as the beam of cue or grace notes.
+     *
+     * @param beam the beam to check
+     * @return true if it is a small beam, or a beam clearly thinner than the standard beams of
+     *         the sheet
+     */
+    public static boolean isCueSized (AbstractBeamInter beam)
+    {
+        if ((beam.getSig() == null) || beam.isSmall()) {
+            return beam.isSmall();
+        }
+
+        final Integer thickness = beam.getSig().getSystem().getSheet().getScale()
+                .getBeamThickness();
+
+        return (thickness != null) && isCueHeight(
+                beam.getHeight(),
+                thickness,
+                constants.maxCueBeamRatio.getValue());
+    }
+
+    //-------------//
+    // isCueHeight //
+    //-------------//
+    /**
+     * Tell whether a beam height is the one of a cue or grace beam.
+     *
+     * @param height    the beam height
+     * @param thickness the standard beam height in the sheet
+     * @param maxRatio  the maximum height of a cue beam, as ratio of the standard height
+     * @return true if the height is at most the maximum ratio of the standard height
+     */
+    static boolean isCueHeight (double height,
+                                double thickness,
+                                double maxRatio)
+    {
+        return height <= (maxRatio * thickness);
+    }
+
     //------------------------------//
     // allowSmallHeadOnStandardBeam //
     //------------------------------//
@@ -1353,13 +1414,11 @@ public class BeamLinker
                     final Shape headShape = head.getShape();
 
                     // Small heads may not be allowed on standard beams
-                    if (!allowSmallHeadOnStandardBeam()) {
-                        if (headShape.isSmallHead() && !beam.isSmall()) {
-                            if (beam.isVip() || head.isVip()) {
-                                logger.info("VIP no size match between {} and {}", beam, head);
-                            }
-                            continue;
+                    if (headShape.isSmallHead() && !acceptsSmallHead(beam)) {
+                        if (beam.isVip() || head.isVip()) {
+                            logger.info("VIP no size match between {} and {}", beam, head);
                         }
+                        continue;
                     }
 
                     // Check head is far enough from beam group end
@@ -1809,6 +1868,10 @@ public class BeamLinker
         private final Constant.Boolean allowSmallHeadOnStandardBeam = new Constant.Boolean(
                 false,
                 "Should we allow small heads linked with standard beams?");
+
+        private final Constant.Ratio maxCueBeamRatio = new Constant.Ratio(
+                0.85,
+                "Maximum height of a beam that accepts small heads, as ratio of standard height");
 
         private final Constant.Ratio maxShorterRatio = new Constant.Ratio(
                 0.8,

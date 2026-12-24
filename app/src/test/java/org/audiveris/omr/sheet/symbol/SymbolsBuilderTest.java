@@ -27,6 +27,8 @@ import org.audiveris.omr.glyph.Shape;
 import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
+import java.awt.Rectangle;
+
 /**
  * Unitary tests for class <code>SymbolsBuilder</code>.
  */
@@ -107,5 +109,113 @@ public class SymbolsBuilderTest
     public void testPoolClefSizes_empty ()
     {
         assertEquals(0, SymbolsBuilder.poolClefSizes(new Evaluation[0]).length);
+    }
+
+    /**
+     * The grade given to the standard flag is added to the small flag of the same direction,
+     * the standard flag is left as it is.
+     * (Values observed on the slashed flag of a grace note printed by LilyPond, where the small
+     * flag alone was too weak to survive and the grace note came out as a small quarter.)
+     */
+    @Test
+    public void testPoolFlagSizes_bothSizes ()
+    {
+        final Evaluation[] evals = SymbolsBuilder.poolFlagSizes(
+                new Evaluation[] { new Evaluation(Shape.FLAG_1, 0.21142), new Evaluation(
+                        Shape.SMALL_FLAG_SLASH,
+                        0.16092) });
+
+        assertEquals(2, evals.length);
+        assertEquals(Shape.SMALL_FLAG_SLASH, evals[0].shape);
+        assertEquals(0.37234, evals[0].grade, DELTA);
+        assertEquals(Shape.FLAG_1, evals[1].shape);
+        assertEquals(0.21142, evals[1].grade, DELTA);
+    }
+
+    /**
+     * Only the best small flag receives the grade of the standard flag.
+     */
+    @Test
+    public void testPoolFlagSizes_twoSmalls ()
+    {
+        final Evaluation[] evals = SymbolsBuilder.poolFlagSizes(
+                new Evaluation[] { new Evaluation(Shape.SMALL_FLAG, 0.4), new Evaluation(
+                        Shape.FLAG_1,
+                        0.3), new Evaluation(Shape.SMALL_FLAG_SLASH, 0.2) });
+
+        assertEquals(3, evals.length);
+        assertEquals(Shape.SMALL_FLAG, evals[0].shape);
+        assertEquals(0.7, evals[0].grade, DELTA);
+        assertEquals(Shape.FLAG_1, evals[1].shape);
+        assertEquals(0.3, evals[1].grade, DELTA);
+        assertEquals(Shape.SMALL_FLAG_SLASH, evals[2].shape);
+        assertEquals(0.2, evals[2].grade, DELTA);
+    }
+
+    /**
+     * With no small flag proposed, a plain small flag is proposed with the grade of the standard
+     * flag of the same direction.
+     */
+    @Test
+    public void testPoolFlagSizes_standardOnly ()
+    {
+        final Evaluation[] evals = SymbolsBuilder.poolFlagSizes(
+                new Evaluation[] { new Evaluation(Shape.FLAG_1_DOWN, 0.9) });
+
+        assertEquals(2, evals.length);
+        assertEquals(Shape.FLAG_1_DOWN, evals[0].shape);
+        assertEquals(0.9, evals[0].grade, DELTA);
+        assertEquals(Shape.SMALL_FLAG_DOWN, evals[1].shape);
+        assertEquals(0.9, evals[1].grade, DELTA);
+    }
+
+    /**
+     * Flags of opposite directions, flags with several hooks and other shapes are not pooled.
+     */
+    @Test
+    public void testPoolFlagSizes_unrelated ()
+    {
+        final Evaluation[] evals = SymbolsBuilder.poolFlagSizes(
+                new Evaluation[] { new Evaluation(Shape.FLAG_2, 0.5), new Evaluation(
+                        Shape.SMALL_FLAG_SLASH_DOWN,
+                        0.3), new Evaluation(Shape.QUARTER_REST, 0.2) });
+
+        assertEquals(3, evals.length);
+        assertEquals(Shape.FLAG_2, evals[0].shape);
+        assertEquals(0.5, evals[0].grade, DELTA);
+        assertEquals(Shape.SMALL_FLAG_SLASH_DOWN, evals[1].shape);
+        assertEquals(0.3, evals[1].grade, DELTA);
+        assertEquals(Shape.QUARTER_REST, evals[2].shape);
+        assertEquals(0.2, evals[2].grade, DELTA);
+
+        assertEquals(0, SymbolsBuilder.poolFlagSizes(new Evaluation[0]).length);
+    }
+
+    /**
+     * A small head has a standard counterpart, any other shape is returned as it is.
+     */
+    @Test
+    public void testStandardOf ()
+    {
+        assertEquals(Shape.NOTEHEAD_BLACK, SymbolsBuilder.standardOf(Shape.NOTEHEAD_BLACK_SMALL));
+        assertEquals(Shape.NOTEHEAD_VOID, SymbolsBuilder.standardOf(Shape.NOTEHEAD_VOID_SMALL));
+        assertEquals(Shape.WHOLE_NOTE, SymbolsBuilder.standardOf(Shape.WHOLE_NOTE_SMALL));
+        assertEquals(Shape.BREVE, SymbolsBuilder.standardOf(Shape.BREVE_SMALL));
+        assertEquals(Shape.NOTEHEAD_BLACK, SymbolsBuilder.standardOf(Shape.NOTEHEAD_BLACK));
+    }
+
+    /**
+     * The core of a head box is its central half: a symbol must cover it to be made of the
+     * ink of the head, a symbol that just reaches the box does not.
+     */
+    @Test
+    public void testCoreOf ()
+    {
+        assertEquals(new Rectangle(1869, 3034, 11, 8), SymbolsBuilder.coreOf(
+                new Rectangle(1865, 3030, 19, 16)));
+
+        // Never empty
+        assertEquals(new Rectangle(10, 20, 1, 1), SymbolsBuilder.coreOf(
+                new Rectangle(10, 20, 1, 1)));
     }
 }

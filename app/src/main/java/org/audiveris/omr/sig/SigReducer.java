@@ -372,12 +372,20 @@ public class SigReducer
                     }
                 } else {
                     // Standard beams may exclude small (oval) heads
-                    if (!BeamLinker.allowSmallHeadOnStandardBeam()) {
+                    final Set<Inter> strictBeams = new LinkedHashSet<>();
+
+                    for (Inter beam : beamSet) {
+                        if (!BeamLinker.acceptsSmallHead((AbstractBeamInter) beam)) {
+                            strictBeams.add(beam);
+                        }
+                    }
+
+                    if (!strictBeams.isEmpty()) {
                         for (Shape small : ShapeSet.HeadsOvalSmall) {
                             final Set<Inter> smallHeadSet = heads.get(small);
 
                             if (smallHeadSet != null) {
-                                exclude(beamSet, smallHeadSet, INCOMPATIBLE);
+                                exclude(strictBeams, smallHeadSet, INCOMPATIBLE);
                             }
                         }
                     }

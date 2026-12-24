@@ -22,13 +22,16 @@
 package org.audiveris.omr.sig.inter;
 
 import org.audiveris.omr.glyph.Glyph;
+import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.ChordGraceRelation;
+import org.audiveris.omr.sig.relation.FlagStemRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
 
@@ -96,6 +99,43 @@ public class SmallChordInter
     public String getShapeString ()
     {
         return "SmallChord";
+    }
+
+    //------------------//
+    // isConfirmedGrace //
+    //------------------//
+    /**
+     * Report whether something besides its small head tells that this chord is a grace chord:
+     * a beam or a (contextually good) flag on its stem.
+     * <p>
+     * The small head template is small enough to fit pieces of larger symbols: the bulb of a
+     * quarter rest, the loop of a clef. A stem found nearby is no proof either.
+     * But a grace note is drawn with a flag or with a small beam.
+     *
+     * @return true if a beam or a good flag is linked to the stem of this chord
+     */
+    public boolean isConfirmedGrace ()
+    {
+        final StemInter stem = getStem();
+
+        if ((stem == null) || stem.isRemoved()) {
+            return false;
+        }
+
+        if (!sig.getRelations(stem, BeamStemRelation.class).isEmpty()) {
+            return true;
+        }
+
+        for (Relation rel : sig.getRelations(stem, FlagStemRelation.class)) {
+            final Inter flag = sig.getOppositeInter(stem, rel);
+
+            if (!flag.isRemoved() && (sig.computeContextualGrade(flag)
+                    >= Grades.minContextualGrade)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //----------//

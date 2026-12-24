@@ -25,6 +25,7 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.sig.inter.HeadInter;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -143,6 +144,24 @@ public class NoteHeadsBuilderTest
                 MAX_DX);
 
         assertEquals(Arrays.asList(best), backed);
+    }
+
+    /**
+     * A small candidate in the corner of a standard head is discarded, even when it matches a
+     * bit better, and a real small head is kept against a poor standard candidate.
+     * (Values observed on a scan for the former, on a grace note printed by LilyPond for the
+     * latter.)
+     */
+    @Test
+    public void testSizeTieLoser ()
+    {
+        final double margin = 0.15;
+
+        assertTrue(NoteHeadsBuilder.sizeTieLoser(0.613, 0.743, margin)); // Standard is better
+        assertTrue(NoteHeadsBuilder.sizeTieLoser(0.662, 0.662, margin)); // Same grades
+        assertTrue(NoteHeadsBuilder.sizeTieLoser(0.655, 0.616, margin)); // Small a bit better
+        assertFalse(NoteHeadsBuilder.sizeTieLoser(0.644, 0.304, margin)); // Small far better
+        assertFalse(NoteHeadsBuilder.sizeTieLoser(0.765, 0.236, margin));
     }
 
     //------//

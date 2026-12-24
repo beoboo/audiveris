@@ -26,6 +26,7 @@ import org.audiveris.omr.constant.ConstantSet;
 import static org.audiveris.omr.glyph.Shape.*;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.ProcessingSwitches;
+import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sig.ui.ShapeMenuItem;
 import org.audiveris.omr.ui.Colors;
@@ -1002,6 +1003,42 @@ public class ShapeSet
         return sb.toString();
     }
 
+    //-----------------------//
+    // isFineEnoughForGraces //
+    //-----------------------//
+    /**
+     * Tell whether the provided sheet is fine enough for the heads of grace notes to be
+     * looked up, when the {@link ProcessingSwitch#smallHeads} switch is off.
+     * <p>
+     * A small head is about 0.8 interline wide. On a coarse image, it is just a dozen pixels
+     * wide: its template then matches the core of any standard head better than the standard
+     * template matches the whole head, and standard notes would be lost.
+     *
+     * @param sheet the sheet to check
+     * @return true if the sheet interline is large enough
+     */
+    public static boolean isFineEnoughForGraces (Sheet sheet)
+    {
+        final Scale scale = sheet.getScale();
+
+        return (scale != null) && isFineEnoughForGraces(
+                scale.getInterline(),
+                constants.minInterlineForGraces.getValue());
+    }
+
+    /**
+     * Tell whether an interline value is large enough for grace heads to be looked up.
+     *
+     * @param interline    the sheet interline, in pixels
+     * @param minInterline the minimum interline, in pixels
+     * @return true if so
+     */
+    static boolean isFineEnoughForGraces (int interline,
+                                          int minInterline)
+    {
+        return interline >= minInterline;
+    }
+
     //--------------------//
     // getProcessedShapes //
     //--------------------//
@@ -1047,7 +1084,12 @@ public class ShapeSet
             final ProcessingSwitches switches = sheet.getStub().getProcessingSwitches();
 
             if (!switches.getValue(ProcessingSwitch.smallHeads)) {
+                // The small black head is still looked up, it is the head of grace notes
                 list.removeAll(HeadsOvalSmall);
+
+                if (collection.contains(NOTEHEAD_BLACK_SMALL) && isFineEnoughForGraces(sheet)) {
+                    list.add(NOTEHEAD_BLACK_SMALL);
+                }
             }
 
             final boolean drums = drumStaff //
@@ -1272,6 +1314,11 @@ public class ShapeSet
         private final Constant.Boolean addClutterInPhysicals = new Constant.Boolean(
                 false,
                 "(Hidden feature)");
+
+        private final Constant.Integer minInterlineForGraces = new Constant.Integer(
+                "pixels",
+                18,
+                "Minimum interline for grace heads to be looked up without the smallHeads switch");
     }
 
     //-----------//

@@ -1203,6 +1203,13 @@ public class BeamsBuilder
                 return false;
             }
 
+            // A head whose stem is already linked to a (thin) beam needs no cue beam
+            final Inter stem = stemOf(inter);
+
+            if ((stem != null) && !sig.getRelations(stem, BeamStemRelation.class).isEmpty()) {
+                return false;
+            }
+
             if (inter.getContextualGrade() == null) {
                 sig.computeContextualGrade(inter);
             }
