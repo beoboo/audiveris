@@ -44,6 +44,7 @@ import org.audiveris.omr.sig.inter.FermataInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LyricLineInter;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
+import org.audiveris.omr.sig.inter.RestInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.util.HorizontalSide;
 import static org.audiveris.omr.util.HorizontalSide.LEFT;
@@ -169,6 +170,9 @@ public class SystemInfo
 
     /** Its corresponding soft reference. */
     private SystemRef systemRef;
+
+    /** Rests purged because of their low grade, that the rhythm may put back. */
+    private final List<RestInter> purgedRests = new ArrayList<>();
 
     /** Horizontal sections. */
     private final List<Section> hSections = new ArrayList<>();
@@ -1080,6 +1084,19 @@ public class SystemInfo
         return left + width;
     }
 
+    //----------------//
+    // getPurgedRests //
+    //----------------//
+    /**
+     * Report the rests that were purged in LINKS step because of their low grade.
+     *
+     * @return the live list of purged rests, perhaps empty
+     */
+    public List<RestInter> getPurgedRests ()
+    {
+        return purgedRests;
+    }
+
     //----------//
     // getSheet //
     //----------//
@@ -1826,6 +1843,20 @@ public class SystemInfo
     public void setPage (Page page)
     {
         this.page = page;
+    }
+
+    //----------------//
+    // setPurgedRests //
+    //----------------//
+    /**
+     * Remember the rests that were purged in LINKS step because of their low grade.
+     *
+     * @param rests the purged rests
+     */
+    public void setPurgedRests (Collection<RestInter> rests)
+    {
+        purgedRests.clear();
+        purgedRests.addAll(rests);
     }
 
     //-----------//

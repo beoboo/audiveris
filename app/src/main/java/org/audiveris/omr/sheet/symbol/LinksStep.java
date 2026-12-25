@@ -27,6 +27,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.clef.ResidualClefBuilder;
 import org.audiveris.omr.sheet.rhythm.MeasureFiller;
+import org.audiveris.omr.sheet.rhythm.WeakRests;
 import org.audiveris.omr.sig.BeamHeadCleaner;
 import org.audiveris.omr.sig.SigReducer;
 import org.audiveris.omr.sig.inter.HeadChordInter;
@@ -138,7 +139,9 @@ public class LinksStep
 
         // Reduction
         watch.start("reduceLinks");
+        final WeakRests weakRests = new WeakRests(system);
         new SigReducer(system, true).reduceLinks();
+        weakRests.process();
 
         // Aggregate tremolos whenever needed
         TremoloInter.aggregate(system);

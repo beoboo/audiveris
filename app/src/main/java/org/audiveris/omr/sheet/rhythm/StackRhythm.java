@@ -178,6 +178,25 @@ public class StackRhythm
         return (measure != null) && !measure.getTuplets().isEmpty();
     }
 
+    //---------//
+    // isShort //
+    //---------//
+    /**
+     * Report whether every voice of the measure ends before the expected end of the measure.
+     *
+     * @param measure the measure to check, already processed and correct
+     * @return true if so
+     */
+    private static boolean isShort (Measure measure)
+    {
+        final Rational expected = measure.getStack().getExpectedDuration();
+
+        return (expected != null) && !measure.getVoices().isEmpty() //
+                && measure.getVoices().stream().noneMatch(
+                        voice -> voice.isMeasureRest() || (voice.getLastChord().getEndTime()
+                                .compareTo(expected) >= 0));
+    }
+
     //--------------------//
     // mayContinueTuplets //
     //--------------------//
@@ -286,7 +305,12 @@ public class StackRhythm
     private boolean processMeasure (Measure measure)
     {
         if (new MeasureRhythm(measure).process()) {
-            return true;
+            if (!isShort(measure)) {
+                return true;
+            }
+
+            // Is it short because true rests were purged? If not, back to the plain reading
+            return WeakRests.recover(measure) || new MeasureRhythm(measure).process();
         }
 
         if (implicitTuplets) {
@@ -314,6 +338,11 @@ public class StackRhythm
 
                 return true;
             }
+        }
+
+        // True rests that were purged because of their low grade?
+        if (WeakRests.recover(measure)) {
+            return true;
         }
 
         // No correct reading, so back to the best one
