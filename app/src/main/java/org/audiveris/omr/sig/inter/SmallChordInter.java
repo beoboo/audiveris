@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
@@ -57,6 +58,10 @@ import javax.xml.bind.annotation.XmlRootElement;
 public class SmallChordInter
         extends HeadChordInter
 {
+    //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -278,5 +283,79 @@ public class SmallChordInter
     public void setVoice (Voice voice)
     {
         throw new IllegalStateException("Attempt to setVoice() on " + this);
+    }
+
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //------------//
+    // isPlainRun //
+    //------------//
+    /**
+     * Report whether a beam group of small chords is a run of normal notes printed small, rather
+     * than a grace group.
+     * <p>
+     * The notes of a grace group are packed before their main note, and a group of three or more has
+     * generally at least two beams. So, three or more chords under one single beam and spaced like
+     * normal notes are normal notes. So are two chords, if they are really far apart.
+     *
+     * @param abscissae the head abscissae of all the chords in the group, in pixels
+     * @param beamCount the number of beams in the group
+     * @param scale     the sheet scale
+     * @return true if so
+     */
+    public static boolean isPlainRun (List<Integer> abscissae,
+                                      int beamCount,
+                                      Scale scale)
+    {
+        return isPlainRun(
+                abscissae,
+                beamCount,
+                scale.toPixelsDouble(constants.minPlainRunDx),
+                scale.toPixelsDouble(constants.minPlainPairDx));
+    }
+
+    //------------//
+    // isPlainRun //
+    //------------//
+    /**
+     * Report whether a beam group of small chords is a run of normal notes printed small.
+     *
+     * @param abscissae the head abscissae of all the chords in the group
+     * @param beamCount the number of beams in the group
+     * @param minRunDx  the minimum mean distance between the chords of a run of three or more
+     * @param minPairDx the minimum distance between two chords alone
+     * @return true if so
+     */
+    static boolean isPlainRun (List<Integer> abscissae,
+                               int beamCount,
+                               double minRunDx,
+                               double minPairDx)
+    {
+        final int count = abscissae.size();
+
+        if ((count < 2) || (beamCount != 1)) {
+            return false;
+        }
+
+        final double span = Collections.max(abscissae) - Collections.min(abscissae);
+
+        return (span / (count - 1)) >= ((count == 2) ? minPairDx : minRunDx);
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction minPlainRunDx = new Scale.Fraction(
+                1.6,
+                "Minimum mean distance between beamed small chords that are not grace chords");
+
+        private final Scale.Fraction minPlainPairDx = new Scale.Fraction(
+                2.5,
+                "Minimum distance between two beamed small chords that are not grace chords");
     }
 }

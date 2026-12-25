@@ -39,6 +39,7 @@ import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
+import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.SystemManager;
 import org.audiveris.omr.sheet.stem.BeamLinker.BLinker;
@@ -54,6 +55,7 @@ import org.audiveris.omr.sig.inter.BeamInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.relation.BarConnectionRelation;
 import org.audiveris.omr.sig.relation.BeamHeadRelation;
@@ -82,6 +84,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
@@ -801,6 +804,48 @@ public class StemsRetriever
         return weight >= params.minFlagInkWeight;
     }
 
+    //-----------------------//
+    // getStavesOfSmallNotes //
+    //-----------------------//
+    /**
+     * Report the staves where at least one beam is linked to a run of normal notes printed small.
+     * <p>
+     * At this point, two small heads alone could still be pieces of larger symbols.
+     *
+     * @return the set of staves, perhaps empty
+     */
+    private Set<Staff> getStavesOfSmallNotes ()
+    {
+        final Set<Staff> staves = new LinkedHashSet<>();
+
+        for (Inter inter : sig.inters(AbstractBeamInter.class)) {
+            final List<Integer> abscissae = new ArrayList<>();
+            Staff staff = null;
+            int beamCount = 1;
+
+            for (StemInter stem : ((AbstractBeamInter) inter).getStems()) {
+                for (HeadInter head : stem.getHeads()) {
+                    if (head.getShape().isSmallHead()) {
+                        abscissae.add(head.getCenter().x);
+                        beamCount = Math.max(beamCount, stem.getBeams().size());
+                        staff = head.getStaff();
+
+                        break; // One head per stem is enough
+                    }
+                }
+            }
+
+            if ((abscissae.size() > 2) && SmallChordInter.isPlainRun(
+                    abscissae,
+                    beamCount,
+                    scale)) {
+                staves.add(staff);
+            }
+        }
+
+        return staves;
+    }
+
     //---------------------//
     // purgeBareSmallHeads //
     //---------------------//
@@ -816,6 +861,8 @@ public class StemsRetriever
      * <li>It is linked to a stem which is linked to a beam that accepts small heads,
      * <li>Or it is linked to a stem with no beam, and there is some ink where the flag would be.
      * Whether this ink is a flag is known in the SYMBOLS step.
+     * <li>Or it is linked to a stem, on a staff where some beam groups show that normal notes are
+     * printed small, see {@link SmallChordInter#isPlainRun}.
      * </ul>
      * A stem left with neither head nor beam is discarded as well.
      */
@@ -828,6 +875,7 @@ public class StemsRetriever
         }
 
         final ByteProcessor ink = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+        final Set<Staff> smallStaves = getStavesOfSmallNotes();
 
         for (Inter inter : sig.inters(HeadInter.class)) {
             final HeadInter head = (HeadInter) inter;
@@ -852,6 +900,8 @@ public class StemsRetriever
                     }
                 }
             }
+
+            designated |= !stems.isEmpty() && smallStaves.contains(head.getStaff());
 
             if (!designated) {
                 if (head.isVip()) {

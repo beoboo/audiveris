@@ -44,11 +44,13 @@ import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
+import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
+import org.audiveris.omr.sig.relation.BeamPortion;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.Relation;
@@ -546,12 +548,20 @@ public class SymbolsBuilder
      * <p>
      * Whatever the switch, a small chord which shares a beam with a standard chord is turned into
      * a standard chord.
+     * <p>
+     * Without the switch, so are the small chords of a beam group that cannot be a grace group, see
+     * {@link SmallChordInter#isPlainRun}. Some editions print a whole hand in small notes, which
+     * have their normal duration. On the staff of such a group, a small chord with neither flag nor
+     * beam is kept as a standard chord, if such chords are few there, unless it is a piece of a well
+     * recognized symbol.
      */
     private void settleSmallChords ()
     {
         final boolean keepAll = sheet.getStub().getProcessingSwitches().getValue(
                 ProcessingSwitch.smallHeads);
         final SIGraph sig = system.getSig();
+        final Set<Inter> plains = keepAll ? Collections.emptySet() : getPlainRuns();
+        final Set<Staff> smallStaves = getSmallStaves(plains);
 
         for (Inter inter : sig.inters(SmallChordInter.class)) {
             final SmallChordInter small = (SmallChordInter) inter;
@@ -564,7 +574,7 @@ public class SymbolsBuilder
             small.getNotes().forEach(note -> heads.add((HeadInter) note));
 
             // Whatever the switch, small chords and standard chords don't share a beam
-            if (isBeamedWithStandard(small)) {
+            if (isBeamedWithStandard(small) || plains.contains(small)) {
                 toStandardChord(small, heads);
 
                 continue;
@@ -580,6 +590,18 @@ public class SymbolsBuilder
 
             final StemInter stem = small.getStem();
 
+            // On a staff with normal notes printed small, a quarter is printed small as well
+            if ((stem != null) && smallStaves.contains(small.getStaff())) {
+                final List<Inter> rivals = getCoveringSymbols(heads);
+
+                if (rivals.stream().allMatch(r -> r.getGrade() < Grades.minContextualGrade)) {
+                    rivals.forEach(Inter::remove); // Poor readings of the note itself
+                    toStandardChord(small, heads);
+
+                    continue;
+                }
+            }
+
             if (stem != null) {
                 removePartialSymbols(stem, heads);
             }
@@ -590,6 +612,83 @@ public class SymbolsBuilder
                 stem.remove();
             }
         }
+    }
+
+    //----------------//
+    // getSmallStaves //
+    //----------------//
+    /**
+     * Report the staves where a small chord with neither flag nor beam can be a quarter.
+     * <p>
+     * These are the staves with normal notes printed small, where such bare chords are few.
+     * If they are many, then the small beams of the staff are badly recognized, and a bare chord is
+     * more likely to be an eighth.
+     *
+     * @param plains the small chords known to be normal notes
+     * @return the set of staves, perhaps empty
+     */
+    private Set<Staff> getSmallStaves (Set<Inter> plains)
+    {
+        final Set<Staff> staves = new LinkedHashSet<>();
+        plains.forEach(chord -> staves.add(chord.getStaff()));
+
+        staves.removeIf(staff -> {
+            int bareCount = 0;
+            int plainCount = 0;
+
+            for (Inter inter : system.getSig().inters(SmallChordInter.class)) {
+                if (inter.getStaff() == staff) {
+                    if (plains.contains(inter)) {
+                        plainCount++;
+                    } else if (!((SmallChordInter) inter).isConfirmedGrace()) {
+                        bareCount++;
+                    }
+                }
+            }
+
+            return bareCount > (plainCount * constants.maxBareRatio.getValue());
+        });
+
+        return staves;
+    }
+
+    //--------------//
+    // getPlainRuns //
+    //--------------//
+    /**
+     * Report the small chords which belong to a beam group that cannot be a grace group.
+     *
+     * @return the set of small chords to be taken as standard chords, perhaps empty
+     */
+    private Set<Inter> getPlainRuns ()
+    {
+        final Set<Inter> plains = new LinkedHashSet<>();
+
+        for (Inter inter : system.getSig().inters(BeamGroupInter.class)) {
+            final BeamGroupInter group = (BeamGroupInter) inter;
+            final List<AbstractChordInter> chords = group.getChords();
+
+            if (!chords.stream().allMatch(ch -> ch instanceof SmallChordInter)) {
+                continue;
+            }
+
+            // A beam that lacks a stem on some side gets deleted later, and the chord durations
+            // would then be wrong
+            if (group.getBeams().stream().anyMatch(
+                    beam -> (beam.getStemOn(BeamPortion.LEFT) == null) //
+                            || (beam.getStemOn(BeamPortion.RIGHT) == null))) {
+                continue;
+            }
+
+            if (SmallChordInter.isPlainRun(
+                    chords.stream().map(ch -> ch.getLeadingNote().getCenter().x).toList(),
+                    group.getMembers().size(),
+                    sheet.getScale())) {
+                plains.addAll(chords);
+            }
+        }
+
+        return plains;
     }
 
     //----------------------//
@@ -680,6 +779,23 @@ public class SymbolsBuilder
                 symbol.remove();
             }
         }
+    }
+
+    //--------------------//
+    // getCoveringSymbols //
+    //--------------------//
+    /**
+     * Report the recognized symbols that cover the provided heads.
+     *
+     * @param heads the heads of a small chord
+     * @return the covering symbols, perhaps empty
+     */
+    private List<Inter> getCoveringSymbols (List<HeadInter> heads)
+    {
+        return symbols.stream().filter(
+                symbol -> !symbol.isRemoved() && (symbol.getGlyph() != null) && coversHeads(
+                        symbol.getGlyph().getBounds(),
+                        heads)).toList();
     }
 
     //-------------//
@@ -792,6 +908,10 @@ public class SymbolsBuilder
         private final Scale.AreaFraction minFineWeight = new Scale.AreaFraction(
                 0.006,
                 "Minimum weight for glyph consideration in a fine area");
+
+        private final Constant.Ratio maxBareRatio = new Constant.Ratio(
+                0.5,
+                "Maximum ratio of bare small chords over beamed ones to take them as quarters");
 
         private final Scale.Fraction smallChordMargin = new Scale.Fraction(
                 1,
