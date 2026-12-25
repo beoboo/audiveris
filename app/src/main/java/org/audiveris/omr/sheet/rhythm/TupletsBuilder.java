@@ -33,7 +33,9 @@ import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
+import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
+import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TupletInter;
@@ -272,6 +274,7 @@ public class TupletsBuilder
             }
 
             if (!tuplet.isManual() && !sig.hasRelation(tuplet, ChordTupletRelation.class)) {
+                removePieces(tuplet);
                 tuplet.remove();
             }
         }
@@ -308,6 +311,32 @@ public class TupletsBuilder
         }
 
         return links;
+    }
+
+    //--------------//
+    // removePieces //
+    //--------------//
+    /**
+     * Remove the articulation signs which are just a piece of the provided tuplet sign.
+     * <p>
+     * A tuplet sign linked to no chord is not kept, but it may still be a digit, and a blob of
+     * this digit is no staccato dot.
+     *
+     * @param tuplet the tuplet sign, about to be removed
+     */
+    private void removePieces (TupletInter tuplet)
+    {
+        final Rectangle box = tuplet.getBounds();
+
+        for (Inter inter : tuplet.getSig().inters(ArticulationInter.class)) {
+            final Rectangle piece = inter.getBounds();
+
+            if (!inter.isManual() && (inter.getGrade() <= tuplet.getGrade()) && box.contains(piece)
+                    && !box.equals(piece)) {
+                logger.debug("{} is a piece of {}", inter, tuplet);
+                inter.remove();
+            }
+        }
     }
 
     //~ Static Methods -----------------------------------------------------------------------------
