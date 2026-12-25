@@ -21,7 +21,13 @@
 // </editor-fold>
 package org.audiveris.omr.score;
 
+import org.audiveris.omr.math.Rational;
+import org.audiveris.omr.score.PartwiseBuilder.ChordSpot;
+import org.audiveris.omr.score.PartwiseBuilder.OctaveShiftEnds;
+
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -31,7 +37,8 @@ import java.util.Collections;
 
 /**
  * Unit tests for the clef that {@link PartwiseBuilder} takes as the clef which opens a system,
- * when it was not retrieved as a header clef: it must stand before any chord of its measure.
+ * when it was not retrieved as a header clef: it must stand before any chord of its measure;
+ * and for the chords where the start and the stop of an octave shift are written.
  */
 public class PartwiseBuilderTest
 {
@@ -50,5 +57,53 @@ public class PartwiseBuilderTest
     public void testIsLeading_afterChord ()
     {
         assertFalse(PartwiseBuilder.isLeading(700, Arrays.asList(317, 561, 804)));
+    }
+
+    /** All voices under the shift are written between start and stop, with their true times. */
+    @Test
+    public void testOctaveShiftEnds_severalVoices ()
+    {
+        final ChordSpot a = spot(1, 1, Rational.ZERO, Rational.QUARTER, false);
+        final ChordSpot b = spot(1, 1, Rational.HALF, Rational.ONE, true);
+        final ChordSpot c = spot(1, 2, Rational.QUARTER, Rational.HALF, true);
+        final ChordSpot d = spot(2, 1, Rational.QUARTER, Rational.HALF, true);
+        final ChordSpot e = spot(2, 2, Rational.ZERO, Rational.QUARTER, true);
+        final ChordSpot f = spot(3, 1, Rational.ZERO, Rational.QUARTER, false);
+
+        assertEquals(
+                new OctaveShiftEnds(b, e, Rational.QUARTER.opposite(), Rational.QUARTER),
+                OctaveShiftEnds.of(Arrays.asList(a, b, c, d, e, f)));
+    }
+
+    /** The start is never written after the stop. */
+    @Test
+    public void testOctaveShiftEnds_startInLaterVoice ()
+    {
+        final ChordSpot a = spot(1, 1, Rational.ZERO, Rational.QUARTER, false);
+        final ChordSpot b = spot(1, 1, Rational.HALF, Rational.ONE, true);
+        final ChordSpot c = spot(1, 2, Rational.ZERO, Rational.QUARTER, false);
+        final ChordSpot d = spot(1, 2, Rational.QUARTER, Rational.HALF, true);
+        final OctaveShiftEnds ends = OctaveShiftEnds.of(Arrays.asList(a, b, c, d));
+
+        assertEquals(b, ends.start());
+        assertEquals(d, ends.stop());
+    }
+
+    /** With no written chord under the shift, there is nothing to write. */
+    @Test
+    public void testOctaveShiftEnds_nothing ()
+    {
+        assertNull(
+                OctaveShiftEnds.of(
+                        Arrays.asList(spot(1, 1, Rational.ZERO, Rational.QUARTER, false))));
+    }
+
+    private static ChordSpot spot (int measure,
+                                   int voice,
+                                   Rational begin,
+                                   Rational end,
+                                   boolean inside)
+    {
+        return new ChordSpot(measure, voice, begin, end, inside, false, null);
     }
 }

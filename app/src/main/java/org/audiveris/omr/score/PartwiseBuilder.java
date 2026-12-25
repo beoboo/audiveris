@@ -100,7 +100,6 @@ import org.audiveris.omr.sig.relation.ChordSentenceRelation;
 import org.audiveris.omr.sig.relation.ChordSyllableRelation;
 import org.audiveris.omr.sig.relation.FermataChordRelation;
 import org.audiveris.omr.sig.relation.MarkerBarRelation;
-import org.audiveris.omr.sig.relation.OctaveShiftChordRelation;
 import org.audiveris.omr.sig.relation.Relation;
 import org.audiveris.omr.sig.relation.SlurHeadRelation;
 import org.audiveris.omr.text.FontInfo;
@@ -174,6 +173,7 @@ import org.audiveris.proxymusic.Notehead;
 import org.audiveris.proxymusic.NoteheadValue;
 import org.audiveris.proxymusic.ObjectFactory;
 import org.audiveris.proxymusic.OctaveShift;
+import org.audiveris.proxymusic.Offset;
 import org.audiveris.proxymusic.Ornaments;
 import org.audiveris.proxymusic.OverUnder;
 import org.audiveris.proxymusic.PageLayout;
@@ -247,6 +247,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -315,6 +316,12 @@ public class PartwiseBuilder
 
     /** Current flags. */
     private final IsFirst isFirst = new IsFirst();
+
+    /** Octave shifts in the current (physical) part. */
+    private final List<OctaveShiftInter> octaveShifts = new ArrayList<>();
+
+    /** Where each octave shift of the current (physical) part starts and stops. */
+    private final Map<OctaveShiftInter, OctaveShiftEnds> octaveShiftEnds = new LinkedHashMap<>();
 
     /** Map of OctaveShift numbers, reset for every (physical) Part. */
     private final Map<OctaveShiftInter, Integer> octaveShiftNumbers = new HashMap<>();
@@ -474,15 +481,12 @@ public class PartwiseBuilder
             if (chord.getId() == 0)
                 return;
 
-            final SIGraph sig = current.system.getSig();
-            final Set<Relation> rels = sig.getRelations(chord, OctaveShiftChordRelation.class);
+            for (Map.Entry<OctaveShiftInter, OctaveShiftEnds> entry : octaveShiftEnds.entrySet()) {
+                final OctaveShiftInter os = entry.getKey();
+                final OctaveShiftEnds ends = entry.getValue();
 
-            for (Relation rel : rels) {
                 // Insert octave-shift element?
-                // A shift over a single chord starts and stops on it, with just one relation
-                final OctaveShiftInter os = (OctaveShiftInter) sig.getOppositeInter(chord, rel);
-
-                if (os.getChord(side) != chord) {
+                if (!((side == LEFT) ? ends.start() : ends.stop()).isAt(current.voice.getId(), chord)) {
                     continue;
                 }
 
@@ -508,7 +512,13 @@ public class PartwiseBuilder
                 }
 
                 if (octaveShift != null) {
-                    octaveShift.setNumber(getOctaveShiftNumber(os));
+                    final Integer number = getOctaveShiftNumber(os, side);
+
+                    if (number == null) {
+                        continue; // Start not written
+                    }
+
+                    octaveShift.setNumber(number);
                     octaveShift.setSize(new BigInteger("" + os.getValue()));
                     octaveShift.setDefaultY(
                             yOf(
@@ -528,6 +538,16 @@ public class PartwiseBuilder
                             os.getKind() == OctaveShiftInter.Kind.ALTA ? AboveBelow.ABOVE
                                     : AboveBelow.BELOW);
                     direction.getDirectionType().add(directionType);
+
+                    // True time, if different from the time of the chord
+                    final Rational delta = (side == LEFT) ? ends.startOffset() : ends.stopOffset();
+
+                    if (!delta.equals(Rational.ZERO)) {
+                        final Offset offset = factory.createOffset();
+                        offset.setValue(new BigDecimal(current.page.simpleDurationOf(delta)));
+                        direction.setOffset(offset);
+                    }
+
                     current.pmMeasure.getNoteOrBackupOrForward().add(direction);
                 }
             }
@@ -880,25 +900,70 @@ public class PartwiseBuilder
         final Staff staff = note.getStaff();
         final Point center = note.getChord().getCenter();
 
-        for (OctaveShiftInter os : octaveShiftNumbers.keySet()) {
-            if (os.getStaff() == staff) {
-                final AbstractChordInter first = os.getChord(LEFT);
-                if (first == null) {
-                    continue;
-                }
-
-                final AbstractChordInter last = os.getChord(RIGHT);
-                if (last == null) {
-                    continue;
-                }
-
-                if (center.x >= first.getCenter().x && center.x <= last.getCenter().x) {
-                    return os.getShift();
-                }
+        for (OctaveShiftInter os : octaveShifts) {
+            if ((os.getStaff() == staff) && isInOctaveShift(center, os)) {
+                return os.getShift();
             }
         }
 
         return 0;
+    }
+
+    //------------------//
+    // getWrittenChords //
+    //------------------//
+    /**
+     * Report the chords written for the provided voice, grace chords excepted.
+     *
+     * @param voice   the voice
+     * @param measure the containing measure
+     * @return the sequence of chords
+     */
+    private List<AbstractChordInter> getWrittenChords (Voice voice,
+                                                       Measure measure)
+    {
+        if (voice.isMeasureRest()) {
+            return List.of(voice.getWholeChord());
+        }
+
+        final List<AbstractChordInter> chords = new ArrayList<>();
+
+        for (Slot slot : measure.getStack().getSlots()) {
+            final SlotVoice info = voice.getSlotInfo(slot);
+
+            if ((info != null) && (info.status == SlotVoice.ChordStatus.BEGIN)) {
+                chords.add(info.chord);
+            }
+        }
+
+        return chords;
+    }
+
+    //-----------------//
+    // isInOctaveShift //
+    //-----------------//
+    /**
+     * Tell whether a chord is located between the first and the last chords of an octave shift.
+     *
+     * @param center the chord center
+     * @param os     the octave shift
+     * @return true if so
+     */
+    private boolean isInOctaveShift (Point center,
+                                     OctaveShiftInter os)
+    {
+        final AbstractChordInter first = os.getChord(LEFT);
+        final AbstractChordInter last = os.getChord(RIGHT);
+
+        if ((first == null) || (last == null)) {
+            return false;
+        }
+
+        // The chords of other voices may be slightly shifted
+        final Rectangle left = first.getBounds();
+        final Rectangle right = last.getBounds();
+
+        return (center.x >= left.x) && (center.x <= (right.x + right.width));
     }
 
     //---------------------//
@@ -930,11 +995,24 @@ public class PartwiseBuilder
     //----------------------//
     // getOctaveShiftNumber //
     //----------------------//
-    private Integer getOctaveShiftNumber (OctaveShiftInter os)
+    /**
+     * Report the number to be used for the start or the stop of an octave shift.
+     *
+     * @param os   the octave shift
+     * @param side LEFT for start, RIGHT for stop
+     * @return the shift number
+     */
+    private Integer getOctaveShiftNumber (OctaveShiftInter os,
+                                          HorizontalSide side)
     {
+        // A shift can be continued on the following systems
+        while (os.getExtension(LEFT) != null) {
+            os = os.getExtension(LEFT);
+        }
+
         final Integer num = octaveShiftNumbers.get(os);
 
-        if (num != null) {
+        if (side == RIGHT) {
             octaveShiftNumbers.remove(os);
             logger.debug("{} last use {} -> {}", os, num, octaveShiftNumbers);
 
@@ -2947,6 +3025,9 @@ public class PartwiseBuilder
 
             // Reset numbers            octaveShiftNumbers.clear();
 
+            // Locate the ends of octave shifts
+            retrieveOctaveShifts(part);
+
             // Delegate to measures
             for (Measure measure : part.getMeasures()) {
                 if (!measure.getStack().isCautionary()) {
@@ -3767,6 +3848,69 @@ public class PartwiseBuilder
         return toTenths(staffTopY - point.getY());
     }
 
+    //----------------------//
+    // retrieveOctaveShifts //
+    //----------------------//
+    /**
+     * Retrieve the octave shifts of a (physical) part, and where to write their start and stop.
+     * <p>
+     * The first or last chord of a shift may be not written at all, for lack of a time offset, or be
+     * written twice, if it is shared by two voices.
+     * Hence, we consider all the chords really written, in their writing order.
+     *
+     * @param part the part to process
+     */
+    private void retrieveOctaveShifts (Part part)
+    {
+        octaveShifts.clear();
+        octaveShiftEnds.clear();
+
+        for (Inter inter : part.getSystem().getSig().inters(OctaveShiftInter.class)) {
+            if (part.getStaves().contains(inter.getStaff())) {
+                octaveShifts.add((OctaveShiftInter) inter);
+            }
+        }
+
+        for (OctaveShiftInter os : octaveShifts) {
+            final List<ChordSpot> spots = new ArrayList<>();
+            int rank = 0;
+
+            for (Measure measure : part.getMeasures()) {
+                rank++;
+
+                if (measure.getStack().isCautionary()) {
+                    continue;
+                }
+
+                for (Voice voice : measure.getVoices()) {
+                    for (AbstractChordInter chord : getWrittenChords(voice, measure)) {
+                        final Rational begin = chord.getTimeOffset();
+
+                        if ((chord.getId() != 0) && (begin != null) && chord.getNotes().stream()
+                                .anyMatch(note -> note.getStaff() == os.getStaff())) {
+                            final Rational duration = chord.getDuration();
+                            spots.add(
+                                    new ChordSpot(
+                                            rank,
+                                            voice.getId(),
+                                            begin,
+                                            (duration != null) ? begin.plus(duration) : begin,
+                                            isInOctaveShift(chord.getCenter(), os),
+                                            chord.isRest(),
+                                            chord));
+                        }
+                    }
+                }
+            }
+
+            final OctaveShiftEnds ends = OctaveShiftEnds.of(spots);
+
+            if (ends != null) {
+                octaveShiftEnds.put(os, ends);
+            }
+        }
+    }
+
     //~ Static Methods -----------------------------------------------------------------------------
 
     //----------//
@@ -3831,6 +3975,121 @@ public class PartwiseBuilder
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // ChordSpot //
+    //-----------//
+    /**
+     * Where a chord is written, compared with an octave shift.
+     *
+     * @param measure rank of the measure
+     * @param voice   id of the voice being written
+     * @param begin   time offset of the chord in the measure
+     * @param end     time offset of the chord end
+     * @param inside  true if the chord is under the octave shift
+     * @param rest    true for a rest
+     * @param chord   the chord
+     */
+    static record ChordSpot(int measure,
+                            int voice,
+                            Rational begin,
+                            Rational end,
+                            boolean inside,
+                            boolean rest,
+                            AbstractChordInter chord)
+    {
+        boolean isAt (int voice,
+                      AbstractChordInter chord)
+        {
+            return (this.voice == voice) && (this.chord == chord);
+        }
+
+        /** Notes matter, rests just make the difference between equivalent choices. */
+        int weight ()
+        {
+            return (inside ? 1 : -1) * (rest ? 1 : 1000);
+        }
+    }
+
+    //-----------------//
+    // OctaveShiftEnds //
+    //-----------------//
+    /**
+     * The chords where an octave shift starts and stops.
+     * <p>
+     * Some readers apply a shift to all the notes written between the start and the stop, whatever
+     * their voice. Since voices are written one after the other, there may be no perfect location.
+     * Hence, we choose the best one, and tell the true time by an offset.
+     *
+     * @param start       the start is written right before this chord
+     * @param stop        the stop is written right after this chord
+     * @param startOffset true time of the start, with respect to where it is written
+     * @param stopOffset  true time of the stop, with respect to where it is written
+     */
+    static record OctaveShiftEnds(ChordSpot start,
+                                  ChordSpot stop,
+                                  Rational startOffset,
+                                  Rational stopOffset)
+    {
+        /**
+         * Choose the ends of an octave shift, the start being always written before the stop.
+         *
+         * @param spots all the chords of the staff, in their writing order
+         * @return the ends, or null if no chord is under the shift
+         */
+        static OctaveShiftEnds of (List<ChordSpot> spots)
+        {
+            final List<ChordSpot> insiders = spots.stream().filter(ChordSpot::inside).toList();
+
+            if (insiders.isEmpty()) {
+                return null;
+            }
+
+            // Sequence with the maximum weight
+            int first = 0;
+            int bestFirst = 0;
+            int bestLast = 0;
+            int sum = 0;
+            int bestSum = Integer.MIN_VALUE;
+
+            for (int i = 0; i < spots.size(); i++) {
+                if (sum < 0) {
+                    sum = 0;
+                    first = i;
+                }
+
+                sum += spots.get(i).weight();
+
+                if (sum >= bestSum) {
+                    bestSum = sum;
+                    bestFirst = first;
+                    bestLast = i;
+                }
+            }
+
+            final ChordSpot start = spots.get(bestFirst);
+            final ChordSpot stop = spots.get(bestLast);
+
+            // True times, available only within the same measure
+            Rational startOffset = Rational.ZERO;
+            Rational stopOffset = Rational.ZERO;
+            final int firstMeasure = insiders.get(0).measure;
+            final int lastMeasure = insiders.get(insiders.size() - 1).measure;
+
+            if (start.measure == firstMeasure) {
+                startOffset = insiders.stream().filter(spot -> spot.measure == firstMeasure).map(
+                        ChordSpot::begin).min(Rational::compareTo).get().minus(start.begin);
+            }
+
+            if (stop.measure == lastMeasure) {
+                stopOffset = insiders.stream().filter(spot -> spot.measure == lastMeasure).max(
+                        Comparator.comparing(ChordSpot::begin).thenComparing(
+                                ChordSpot::end)).get().end.minus(stop.end);
+            }
+
+            return new OctaveShiftEnds(start, stop, startOffset, stopOffset);
+        }
+    }
 
     //---------------//
     // ClefIterators //
