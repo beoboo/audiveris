@@ -1084,13 +1084,21 @@ public class RunTable
     //----------//
     // hashCode //
     //----------//
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The hash code of an enum constant changes from one run of the program to the next, and so
+     * would the iteration order of any hash set of glyphs. Hence the use of its ordinal value.
+     *
+     * @return a hash code which depends only on the table content
+     */
     @Override
     public int hashCode ()
     {
         getWeight();
 
         int hash = 3;
-        hash = (83 * hash) + Objects.hashCode(this.orientation);
+        hash = (83 * hash) + ((orientation != null) ? (1 + orientation.ordinal()) : 0);
         hash = (83 * hash) + this.width;
         hash = (83 * hash) + this.height;
         hash = (83 * hash) + Objects.hashCode(this.weight);

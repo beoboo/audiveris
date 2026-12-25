@@ -98,6 +98,22 @@ public class RunTableTest
     }
 
     /**
+     * The hash code must be the same in every run of the program, because the iteration order of
+     * the hash sets of glyphs depends on it. A hash code taken from an enum constant is not.
+     */
+    @Test
+    public void testHashCodeStable ()
+    {
+        final RunTable horizontal = new RunTable(HORIZONTAL, 10, 5);
+        horizontal.addRun(0, new Run(1, 2));
+        assertEquals(143016057, horizontal.hashCode());
+
+        final RunTable vertical = new RunTable(VERTICAL, 10, 5);
+        vertical.addRun(0, new Run(1, 2));
+        assertEquals(143587844, vertical.hashCode());
+    }
+
+    /**
      * Test of dumpSequences method, of class RunTable.
      */
     @Test

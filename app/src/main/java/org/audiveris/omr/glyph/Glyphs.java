@@ -144,10 +144,17 @@ public abstract class Glyphs
                                                      g2) -> //
     (g1 == g2) ? 0 : Integer.compare(g1.getWidth(), g2.getWidth());
 
-    /** To compare glyphs according to their decreasing weight. */
-    public static final Comparator<Glyph> byReverseWeight = (g1,
-                                                             g2) -> //
-    (g1 == g2) ? 0 : Integer.compare(g2.getWeight(), g1.getWeight());
+    /**
+     * To compare glyphs according to their decreasing weight (then left abscissa, then top
+     * ordinate, then width, then height).
+     * <p>
+     * The heaviest glyphs of a list are often the only ones kept, so the choice between glyphs of
+     * same weight must not depend on their initial order in the list.
+     */
+    public static final Comparator<Glyph> byReverseWeight = Comparator.comparingInt(
+            Glyph::getWeight).reversed().thenComparingInt(Glyph::getLeft).thenComparingInt(
+                    Glyph::getTop).thenComparingInt(Glyph::getWidth).thenComparingInt(
+                            Glyph::getHeight);
 
     //~ Constructors -------------------------------------------------------------------------------
 
