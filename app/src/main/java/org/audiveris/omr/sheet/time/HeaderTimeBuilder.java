@@ -63,6 +63,7 @@ import java.awt.Color;
 import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -202,6 +203,60 @@ public class HeaderTimeBuilder
 
         range.setStart(first.stop);
         range.setStop(spaces.get(spaces.size() - 1).start);
+    }
+
+    //-------------//
+    // buildTwelve //
+    //-------------//
+    /**
+     * Build number 12 from a digit 2 and a digit 1 right before it.
+     * <p>
+     * The two digits are often separate glyphs, and their compound may be too wide for the search,
+     * or unknown to the classifier.
+     *
+     * @param parts   the glyphs found in the upper half
+     * @param bestMap (input/output) the best inter found for each shape
+     */
+    private void buildTwelve (List<Glyph> parts,
+                              Map<Shape, Inter> bestMap)
+    {
+        final Inter two = bestMap.get(Shape.TIME_TWO);
+
+        if (two == null) {
+            return;
+        }
+
+        final Inter twelve = bestMap.get(Shape.TIME_TWELVE);
+
+        if ((twelve != null) && (twelve.getGrade() >= two.getGrade())) {
+            return;
+        }
+
+        final Rectangle twoBox = two.getGlyph().getBounds();
+
+        for (Glyph part : parts) {
+            final Rectangle box = part.getBounds();
+            final int gap = twoBox.x - (box.x + box.width);
+
+            if ((box.x < twoBox.x) && (gap >= -params.maxOneOverlap) && (gap <= params.maxOneGap)
+                    && TimeDigits.isOne(part.getBuffer(), twoBox.height)) {
+                final Glyph glyph = system.registerGlyph(
+                        GlyphFactory.buildGlyph(Arrays.asList(part, two.getGlyph())),
+                        null);
+                final Inter inter = TimeNumberInter.create(
+                        glyph,
+                        Shape.TIME_TWELVE,
+                        two.getGrade(),
+                        staff);
+
+                if (inter != null) {
+                    logger.debug("Staff#{} 12 built from {} and {}", staff.getId(), part, two);
+                    bestMap.put(Shape.TIME_TWELVE, inter);
+                }
+
+                return;
+            }
+        }
     }
 
     //---------//
@@ -471,6 +526,10 @@ public class HeaderTimeBuilder
                 Glyphs.ids("parts", parts),
                 adapter.trials);
 
+        if (half == NUM) {
+            buildTwelve(parts, adapter.bestMap);
+        }
+
         if (!adapter.bestMap.isEmpty()) {
             for (Map.Entry<Shape, Inter> entry : adapter.bestMap.entrySet()) {
                 Inter inter = entry.getValue();
@@ -598,7 +657,10 @@ public class HeaderTimeBuilder
                     null);
 
             for (Evaluation eval : evals) {
-                final Shape shape = eval.shape;
+                final Shape shape = TimeDigits.checkSixNine(
+                        eval.shape,
+                        glyph.getBuffer(),
+                        glyph.getHeight());
 
                 if (halfShapes.contains(shape)) {
                     final double grade = Grades.intrinsicRatio * eval.grade;
@@ -730,6 +792,11 @@ public class HeaderTimeBuilder
                 final Shape shape = eval.shape;
 
                 if (wholeShapes.contains(shape)) {
+                    if (isNineTaken(shape, glyph)) {
+                        logger.debug("   WHOLE {} is not {}", glyph, shape);
+                        continue; // There is no whole shape for 9/8, the pair will be used
+                    }
+
                     final double grade = Grades.intrinsicRatio * eval.grade;
                     logger.debug("   WHOLE eval {} for glyph#{}", eval, glyph.getId());
 
@@ -752,6 +819,23 @@ public class HeaderTimeBuilder
                     break;
                 }
             }
+        }
+
+        /**
+         * Report whether the top digit is a 9 taken for a 6.
+         *
+         * @param shape the whole shape found
+         * @param glyph the underlying glyph
+         * @return true if so
+         */
+        private boolean isNineTaken (Shape shape,
+                                     Glyph glyph)
+        {
+            return ((shape == Shape.TIME_SIX_EIGHT) || (shape == Shape.TIME_SIX_FOUR))
+                    && (TimeDigits.checkSixNine(
+                            Shape.TIME_SIX,
+                            glyph.getBuffer(),
+                            glyph.getHeight() / 2) == Shape.TIME_NINE);
         }
 
         /**

@@ -414,6 +414,14 @@ public abstract class TimeBuilder
                 1,
                 "Maximum abscissa shift between top & bottom halves of a time signature");
 
+        private final Scale.Fraction maxOneGap = new Scale.Fraction(
+                0.5,
+                "Maximum abscissa gap between digits 1 and 2 of number 12");
+
+        private final Scale.Fraction maxOneOverlap = new Scale.Fraction(
+                0.25,
+                "Maximum abscissa overlap between digits 1 and 2 of number 12");
+
         private final Scale.AreaFraction minPartWeight = new Scale.AreaFraction(
                 0.01,
                 "Minimum weight for a glyph part");
@@ -480,6 +488,10 @@ public abstract class TimeBuilder
 
         final int maxHalvesDx;
 
+        final int maxOneGap;
+
+        final int maxOneOverlap;
+
         final int minPartWeight;
 
         final double maxPartGap;
@@ -518,6 +530,8 @@ public abstract class TimeBuilder
                 minTimeWidth = specific.toPixels(constants.minTimeWidth);
                 maxTimeWidth = specific.toPixels(constants.maxTimeWidth);
                 maxHalvesDx = specific.toPixels(constants.maxHalvesDx);
+                maxOneGap = specific.toPixels(constants.maxOneGap);
+                maxOneOverlap = specific.toPixels(constants.maxOneOverlap);
                 minPartWeight = specific.toPixels(constants.minPartWeight);
                 maxPartGap = specific.toPixels(constants.maxPartGap);
                 minWholeTimeWeight = specific.toPixels(constants.minWholeTimeWeight);
