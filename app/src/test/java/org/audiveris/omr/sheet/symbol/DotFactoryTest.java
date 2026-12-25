@@ -22,6 +22,8 @@
 package org.audiveris.omr.sheet.symbol;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -135,6 +137,23 @@ public class DotFactoryTest
 
         final Rectangle single = dot(10, 10);
         assertEquals(Arrays.asList(single), sorted(single));
+    }
+
+    /** The upper edge of a ledger, left over at the tip of a head, is no dot. */
+    @Test
+    public void testLedgerEdge ()
+    {
+        final Rectangle ledger = new Rectangle(1386, 2184, 35, 5);
+
+        assertTrue(DotFactory.isLedgerEdge(new Rectangle(1413, 2180, 5, 4), ledger, 6));
+        assertTrue(DotFactory.isLedgerEdge(new Rectangle(1413, 2189, 5, 4), ledger, 6));
+
+        // In the space above the ledger, or after its end
+        assertFalse(DotFactory.isLedgerEdge(new Rectangle(1413, 2176, 5, 5), ledger, 6));
+        assertFalse(DotFactory.isLedgerEdge(new Rectangle(1424, 2181, 5, 5), ledger, 6));
+
+        // A true dot which touches the end of a worn ledger
+        assertFalse(DotFactory.isLedgerEdge(new Rectangle(1412, 2175, 9, 10), ledger, 6));
     }
 
     private static Rectangle dot (int x,

@@ -206,6 +206,17 @@ public class DotFactory
                     return true;
                 }
 
+                if (isLedgerEdge(
+                        glyph.getBounds(),
+                        ledger.getBounds(),
+                        constants.maxEdgeHeight.getValue() * staff.getSpecificInterline())) {
+                    if (glyph.isVip()) {
+                        logger.info("VIP glyph#{} dot is an edge of {}", glyph.getId(), ledger);
+                    }
+
+                    return false;
+                }
+
                 final double dy = Math.abs(center.getY() - ledger.getCenter2D().getY());
                 distance = dy / staff.getSpecificInterline();
             }
@@ -751,6 +762,31 @@ public class DotFactory
         return sorted;
     }
 
+    //--------------//
+    // isLedgerEdge //
+    //--------------//
+    /**
+     * Tell whether a small item is just the edge of a ledger, left over once the ledger has been
+     * erased.
+     * <p>
+     * It is thin, touches the ledger and lies within its length. A true dot is higher, and located
+     * after the end of the ledger, if any, of its note.
+     *
+     * @param dot       bounds of the item
+     * @param ledger    bounds of the ledger
+     * @param maxHeight maximum height for an edge
+     * @return true if so
+     */
+    static boolean isLedgerEdge (Rectangle dot,
+                                 Rectangle ledger,
+                                 double maxHeight)
+    {
+        final double x = dot.getCenterX();
+
+        return (dot.height <= maxHeight) && (x >= ledger.x) && (x <= (ledger.x + ledger.width)) //
+                && (dot.y <= (ledger.y + ledger.height)) && ((dot.y + dot.height) >= ledger.y);
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -762,6 +798,10 @@ public class DotFactory
         private final Scale.Fraction minDyFromLine = new Scale.Fraction(
                 0.3,
                 "Minimum vertical distance between dot center and staff line/ledger");
+
+        private final Scale.Fraction maxEdgeHeight = new Scale.Fraction(
+                0.45,
+                "Maximum height for the edge of a ledger");
 
         private final Scale.Fraction maxColumnDx = new Scale.Fraction(
                 0.25,
