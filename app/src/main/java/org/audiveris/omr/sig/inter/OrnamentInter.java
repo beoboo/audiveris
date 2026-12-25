@@ -21,8 +21,10 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.image.PixelSource;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
@@ -34,6 +36,8 @@ import org.audiveris.omr.sig.relation.Relation;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -54,6 +58,8 @@ public class OrnamentInter
         extends AbstractInter
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(OrnamentInter.class);
 
@@ -264,6 +270,20 @@ public class OrnamentInter
             logger.info("VIP OrnamentInter create {} as {}", glyph, shape);
         }
 
+        // A mordent is one continuous zigzag. In several pieces, it is a fingering like "34"
+        if ((shape == Shape.MORDENT) || (shape == Shape.MORDENT_INVERTED)) {
+            final Scale scale = system.getSheet().getScale();
+            final int gap = widestGap(glyph.getBuffer());
+
+            if (gap > Math.max(1, scale.toPixels(constants.maxMordentGap))) {
+                if (glyph.isVip()) {
+                    logger.info("VIP glyph#{} no mordent, gap:{}", glyph.getId(), gap);
+                }
+
+                return null;
+            }
+        }
+
         OrnamentInter orn = new OrnamentInter(glyph, shape, grade);
         Link link = orn.lookupLink(systemHeadChords, system.getProfile());
 
@@ -275,5 +295,46 @@ public class OrnamentInter
         }
 
         return null;
+    }
+
+    //-----------//
+    // widestGap //
+    //-----------//
+    /**
+     * Report the width of the widest vertical band with no ink.
+     *
+     * @param buffer the image of a glyph
+     * @return the number of consecutive empty columns
+     */
+    static int widestGap (ByteProcessor buffer)
+    {
+        int widest = 0;
+        int current = 0;
+
+        for (int x = 0; x < buffer.getWidth(); x++) {
+            boolean empty = true;
+
+            for (int y = 0; empty && (y < buffer.getHeight()); y++) {
+                empty = buffer.get(x, y) != PixelSource.FOREGROUND;
+            }
+
+            current = empty ? (current + 1) : 0;
+            widest = Math.max(widest, current);
+        }
+
+        return widest;
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction maxMordentGap = new Scale.Fraction(
+                0.15,
+                "Maximum horizontal gap between two pieces of a mordent");
     }
 }
