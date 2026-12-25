@@ -213,6 +213,54 @@ public class SymbolsFilter
         return new DashedLines(items, heads, sheet.getScale());
     }
 
+    //-------------------//
+    // removeOctaveWords //
+    //-------------------//
+    /**
+     * Remove the words made of the number of an octave shift, or of its dashes, or of both.
+     * <p>
+     * Their ink is thus available for the symbols.
+     *
+     * @param dashedLines the dashed lines of the sheet
+     */
+    private void removeOctaveWords (DashedLines dashedLines)
+    {
+        final int maxGap = sheet.getScale().toPixels(constants.maxOctaveGap);
+        final List<Rectangle> lines = dashedLines.getLines().stream().map(
+                line -> line.get(0).union(line.get(line.size() - 1))).toList();
+
+        for (SystemInfo system : sheet.getSystems()) {
+            // Lines which begin with an octave number
+            final List<Rectangle> octaves = new ArrayList<>();
+            final List<Inter> words = system.getSig().inters(WordInter.class);
+
+            for (Inter word : words) {
+                if (OctaveSigns.isNumberWord(((WordInter) word).getValue())) {
+                    final Rectangle box = word.getBounds();
+
+                    for (Rectangle line : lines) {
+                        if ((box.x < line.x) && ((line.x - (box.x + box.width)) <= maxGap)
+                                && (line.getCenterY() >= box.y)
+                                && (line.getCenterY() <= (box.y + box.height))) {
+                            octaves.add(line);
+                            logger.debug("Octave number in {}", word);
+                            word.remove();
+
+                            break;
+                        }
+                    }
+                }
+            }
+
+            for (Inter word : words) {
+                if (!word.isRemoved() && OctaveSigns.isDashesWord(((WordInter) word).getValue())
+                        && octaves.stream().anyMatch(line -> line.intersects(word.getBounds()))) {
+                    word.remove();
+                }
+            }
+        }
+    }
+
     //---------//
     // process //
     //---------//
@@ -238,6 +286,8 @@ public class SymbolsFilter
         final BufferedImage img = rawBuf.getBufferedImage();
         final ByteProcessor buffer = new ByteProcessor(img);
         final DashedLines dashedLines = retrieveDashedLines(rawBuf);
+
+        removeOctaveWords(dashedLines);
 
         // Prepare the ground for symbols retrieval, noting optional (weak) glyphs per system
         final Graphics2D g = img.createGraphics();
@@ -284,6 +334,10 @@ public class SymbolsFilter
         private final Scale.Fraction dashStaffMargin = new Scale.Fraction(
                 0.4,
                 "Minimum distance between a staff and a dashed line");
+
+        private final Scale.Fraction maxOctaveGap = new Scale.Fraction(
+                5.0,
+                "Maximum horizontal gap between an octave number and its dashed line");
 
         private final Constant.Integer maxSymbolLength = new Constant.Integer(
                 "letter count",

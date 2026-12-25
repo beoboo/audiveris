@@ -48,6 +48,7 @@ import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.OctaveShiftInter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.relation.BeamPortion;
@@ -114,6 +115,9 @@ public class SymbolsBuilder
     /** All the symbol interpretations created by this builder. */
     private final List<Inter> symbols = new ArrayList<>();
 
+    /** Helper for the numbers of octave shifts. */
+    private OctaveSigns octaveSigns;
+
     /** Scale-dependent global constants. */
     private final Parameters params;
 
@@ -168,9 +172,13 @@ public class SymbolsBuilder
      * </ol>
      *
      * @param optionalsMap the optional (weak) glyphs per system
+     * @param octaveSigns  helper for the numbers of octave shifts
      */
-    public void buildSymbols (Map<SystemInfo, List<Glyph>> optionalsMap)
+    public void buildSymbols (Map<SystemInfo, List<Glyph>> optionalsMap,
+                              OctaveSigns octaveSigns)
     {
+        this.octaveSigns = octaveSigns;
+
         final StopWatch watch = new StopWatch("buildSymbols system #" + system.getId());
         logger.debug("System#{} buildSymbols", system.getId());
 
@@ -228,7 +236,7 @@ public class SymbolsBuilder
             return;
         }
 
-        final Evaluation[] evals = poolFlagSizes(
+        Evaluation[] evals = poolFlagSizes(
                 poolClefSizes(
                         classifier.evaluate(
                                 glyph,
@@ -237,13 +245,30 @@ public class SymbolsBuilder
                                 Grades.symbolMinGrade,
                                 EnumSet.of(Classifier.Condition.CHECKED))));
 
+        final Glyph number = OctaveSigns.removeDot(glyph, sheet.getScale());
+        final Evaluation octave = evaluateOctave(number, closestStaff);
+
+        if (octave != null) {
+            glyph = (number.getId() != 0) ? number
+                    : sheet.getGlyphIndex().registerOriginal(number);
+            evals = new Evaluation[] { octave };
+        }
+
         // Create one interpretation for each acceptable evaluation
         final SIGraph sig = system.getSig();
         final List<Inter> createdInters = new ArrayList<>();
 
         for (Evaluation eval : evals) {
             try {
-                final Inter created = factory.create(eval, glyph, closestStaff);
+                final Staff staff = ShapeSet.OctaveShifts.contains(eval.shape) ? getOctaveStaff(
+                        glyph,
+                        closestStaff) : closestStaff;
+
+                if (staff == null) {
+                    continue; // This octave shift belongs to the other system
+                }
+
+                final Inter created = factory.create(eval, glyph, staff);
 
                 if (created != null) {
                     // Set exclusion with all competitors already created for the same glyph
@@ -258,6 +283,73 @@ public class SymbolsBuilder
                 logger.warn(ct.trans("error.in.glyph.evaluation", ex), ex);
             }
         }
+    }
+
+    //----------------//
+    // evaluateOctave //
+    //----------------//
+    /**
+     * Evaluate a provided glyph as the number of an octave shift, if a dashed line follows it.
+     *
+     * @param glyph        the glyph to evaluate
+     * @param closestStaff the staff closest to the glyph
+     * @return the evaluation as an octave shift, or null
+     */
+    private Evaluation evaluateOctave (Glyph glyph,
+                                       Staff closestStaff)
+    {
+        if (!OctaveSigns.hasSizeOf8(glyph.getBounds(), sheet.getScale()) //
+                || (closestStaff.distanceTo(glyph.getCenter()) <= 0)) {
+            return null;
+        }
+
+        final Evaluation octave = OctaveSigns.pool(
+                Arrays.asList(
+                        classifier.evaluate(
+                                glyph,
+                                system,
+                                constants.maxOctaveEvaluationCount.getValue(),
+                                0,
+                                EnumSet.noneOf(Classifier.Condition.class))));
+
+        if ((octave == null) || (OctaveShiftInter.findDashes(glyph, closestStaff) == null)) {
+            return null;
+        }
+
+        return octave;
+    }
+
+    //----------------//
+    // getOctaveStaff //
+    //----------------//
+    /**
+     * Report the staff an octave shift applies to.
+     * <p>
+     * A glyph located between two systems is evaluated in both.
+     *
+     * @param glyph        the number of the octave shift
+     * @param closestStaff the closest staff in this system
+     * @return the staff, or null if it is in another system
+     */
+    private Staff getOctaveStaff (Glyph glyph,
+                                  Staff closestStaff)
+    {
+        final Rectangle dashes = OctaveShiftInter.findDashes(glyph, closestStaff);
+
+        if ((octaveSigns == null) || (dashes == null)) {
+            return closestStaff;
+        }
+
+        final Staff staff = octaveSigns.chooseStaff(
+                glyph.getBounds(),
+                dashes.x + dashes.width,
+                sheet);
+
+        if (staff == null) {
+            return closestStaff;
+        }
+
+        return (staff.getSystem() == system) ? staff : null;
     }
 
     //---------------//
@@ -896,6 +988,11 @@ public class SymbolsBuilder
                 "Evaluations",
                 2,
                 "Maximum number of evaluations kept for a symbol");
+
+        private final Constant.Integer maxOctaveEvaluationCount = new Constant.Integer(
+                "Evaluations",
+                5,
+                "Maximum number of evaluations checked for an octave number");
 
         private final Scale.Fraction maxGap = new Scale.Fraction(
                 0.8,

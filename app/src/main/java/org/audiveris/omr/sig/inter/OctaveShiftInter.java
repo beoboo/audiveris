@@ -787,12 +787,15 @@ public class OctaveShiftInter
             return Collections.emptyList();
         }
 
+        // The first note may be printed right below the number, a bit to its left
+        final int margin = system.getSheet().getScale().toPixels(constants.maxChordBeforeNumber);
+
         final List<AbstractChordInter> staffChords = staff.getChords();
         for (Iterator<AbstractChordInter> it = staffChords.iterator(); it.hasNext();) {
             final AbstractChordInter chord = it.next();
             final Point center = chord.getCenter();
 
-            if (center.x < line.getX1() || center.x > line.getX2()) {
+            if (center.x < (line.getX1() - margin) || center.x > line.getX2()) {
                 it.remove();
             }
         }
@@ -915,13 +918,7 @@ public class OctaveShiftInter
         }
 
         // The number is followed by a dashed line
-        final Sheet sheet = staff.getSystem().getSheet();
-        final Scale scale = sheet.getScale();
-        final Rectangle dashes = DashedLineFinder.find(
-                sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF),
-                glyph.getBounds(),
-                staff.getAbscissa(RIGHT) + scale.toPixels(constants.maxLineBeyondStaff),
-                scale);
+        final Rectangle dashes = findDashes(glyph, staff);
 
         if (dashes == null) {
             logger.debug("No dashed line after {} {}", shape, glyph);
@@ -934,6 +931,29 @@ public class OctaveShiftInter
         os.setStaff(staff);
 
         return os;
+    }
+
+    //------------//
+    // findDashes //
+    //------------//
+    /**
+     * Look for the dashed line on the right of a number.
+     *
+     * @param glyph the number
+     * @param staff a staff of the containing system
+     * @return the bounds of the dashed line, or null if there is none
+     */
+    public static Rectangle findDashes (Glyph glyph,
+                                        Staff staff)
+    {
+        final Sheet sheet = staff.getSystem().getSheet();
+        final Scale scale = sheet.getScale();
+
+        return DashedLineFinder.find(
+                sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF),
+                glyph.getBounds(),
+                staff.getAbscissa(RIGHT) + scale.toPixels(constants.maxLineBeyondStaff),
+                scale);
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
@@ -951,6 +971,10 @@ public class OctaveShiftInter
         private final Scale.Fraction maxLineBeyondStaff = new Scale.Fraction(
                 1.0,
                 "Maximum abscissa of the dashed line end beyond the staff right side");
+
+        private final Scale.Fraction maxChordBeforeNumber = new Scale.Fraction(
+                0.75,
+                "Maximum abscissa of the first chord before the number center");
     }
 
     //--------//

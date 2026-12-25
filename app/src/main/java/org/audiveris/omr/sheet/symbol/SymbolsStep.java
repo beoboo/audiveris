@@ -102,6 +102,7 @@ public class SymbolsStep
          */
         final Context context = new Context();
         new SymbolsFilter(sheet).process(context.optionalsMap);
+        context.octaveSigns = new OctaveSigns(sheet);
 
         return context;
     }
@@ -121,7 +122,9 @@ public class SymbolsStep
 
         // Retrieve symbols inters
         watch.start("buildSymbols");
-        new SymbolsBuilder(system, factory).buildSymbols(context.optionalsMap);
+        new SymbolsBuilder(system, factory).buildSymbols(
+                context.optionalsMap,
+                context.octaveSigns);
 
         // Allocate rest-based chords
         watch.start("buildRestChords");
@@ -159,5 +162,8 @@ public class SymbolsStep
     {
         /** Map of optional (weak) glyphs per system. */
         public final Map<SystemInfo, List<Glyph>> optionalsMap = new TreeMap<>();
+
+        /** Helper for the numbers of octave shifts. */
+        public OctaveSigns octaveSigns;
     }
 }

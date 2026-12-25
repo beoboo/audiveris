@@ -198,7 +198,7 @@ public abstract class DashedLineFinder
                 "Maximum vertical shift between two dashes in sequence");
 
         private final Scale.Fraction maxDashThickness = new Scale.Fraction(
-                0.3,
+                0.5,
                 "Maximum thickness of a dash");
 
         private final Scale.Fraction minDashLength = new Scale.Fraction(
@@ -206,8 +206,8 @@ public abstract class DashedLineFinder
                 "Minimum length of a dash (or diameter of a dot)");
 
         private final Scale.Fraction maxDashLength = new Scale.Fraction(
-                3.0,
-                "Maximum length of a dash");
+                5.0,
+                "Maximum length of a dash, or of several dots touching one another");
 
         private final Constant.Integer minDashCount = new Constant.Integer(
                 "dashes",
