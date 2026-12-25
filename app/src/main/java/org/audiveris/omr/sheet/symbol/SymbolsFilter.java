@@ -41,6 +41,7 @@ import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
+import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.SystemManager;
 import org.audiveris.omr.sheet.ui.ImageView;
@@ -133,9 +134,11 @@ public class SymbolsFilter
      * <p>
      * Optional glyphs (corresponding to weak inters) are provided separately per system
      *
-     * @param buffer image with symbols pixels
+     * @param buffer      image with symbols pixels
+     * @param dashedLines the dashed lines of the sheet, their dashes are not symbols
      */
-    private void buildSymbolsGlyphs (ByteProcessor buffer)
+    private void buildSymbolsGlyphs (ByteProcessor buffer,
+                                     DashedLines dashedLines)
     {
         // Runs
         final RunTableFactory runFactory = new RunTableFactory(SYMBOL_ORIENTATION);
@@ -144,6 +147,8 @@ public class SymbolsFilter
         // Glyphs
         final List<Glyph> glyphs = GlyphFactory.buildGlyphs(runTable, new Point(0, 0), SYMBOL);
         logger.debug("Symbol glyphs: {}", glyphs.size());
+
+        glyphs.removeIf(glyph -> dashedLines.contains(glyph.getBounds()));
 
         // Dispatch each glyph to its relevant system(s)
         dispatchPageSymbols(glyphs);
@@ -173,6 +178,41 @@ public class SymbolsFilter
         }
     }
 
+    //---------------------//
+    // retrieveDashedLines //
+    //---------------------//
+    /**
+     * Retrieve the dashed lines printed outside the staves.
+     *
+     * @param buffer the staff-free image
+     * @return the dashed lines
+     */
+    private DashedLines retrieveDashedLines (ByteProcessor buffer)
+    {
+        final RunTable table = new RunTableFactory(SYMBOL_ORIENTATION).createTable(buffer);
+        final List<Rectangle> items = new ArrayList<>();
+
+        // Worn staff lines leave crumbs next to the staff
+        final int margin = sheet.getScale().toPixels(constants.dashStaffMargin);
+
+        for (Glyph glyph : GlyphFactory.buildGlyphs(table, new Point(0, 0))) {
+            final Point center = glyph.getCenter();
+            final Staff staff = sheet.getStaffManager().getClosestStaff(center);
+
+            if ((staff == null) || (staff.distanceTo(center) > margin)) {
+                items.add(glyph.getBounds());
+            }
+        }
+
+        final List<Point> heads = new ArrayList<>();
+
+        for (SystemInfo system : sheet.getSystems()) {
+            system.getSig().inters(HeadInter.class).forEach(head -> heads.add(head.getCenter()));
+        }
+
+        return new DashedLines(items, heads, sheet.getScale());
+    }
+
     //---------//
     // process //
     //---------//
@@ -185,6 +225,8 @@ public class SymbolsFilter
      * thus compete for valuable compounds.
      * <p>
      * We also keep 1-letter words, since they might be symbols.
+     * <p>
+     * The dashes of a dashed line are left out, since they would be read as tenuto or staccato.
      *
      * @param optionalsMap (output) all weak glyphs gathered per system
      */
@@ -195,6 +237,7 @@ public class SymbolsFilter
         final ByteProcessor rawBuf = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
         final BufferedImage img = rawBuf.getBufferedImage();
         final ByteProcessor buffer = new ByteProcessor(img);
+        final DashedLines dashedLines = retrieveDashedLines(rawBuf);
 
         // Prepare the ground for symbols retrieval, noting optional (weak) glyphs per system
         final Graphics2D g = img.createGraphics();
@@ -215,7 +258,7 @@ public class SymbolsFilter
                     new BoardsPane(new PixelBoard(sheet)));
         }
 
-        buildSymbolsGlyphs(buffer);
+        buildSymbolsGlyphs(buffer, dashedLines);
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
@@ -237,6 +280,10 @@ public class SymbolsFilter
         private final Scale.Fraction staffVerticalMargin = new Scale.Fraction(
                 0.5,
                 "Margin erased above & below staff header area");
+
+        private final Scale.Fraction dashStaffMargin = new Scale.Fraction(
+                0.4,
+                "Minimum distance between a staff and a dashed line");
 
         private final Constant.Integer maxSymbolLength = new Constant.Integer(
                 "letter count",
