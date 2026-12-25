@@ -1227,10 +1227,12 @@ public class LinesRetriever
      * <p>
      * We focus on 1-line clusters mainly and try to detect those which derive from long filaments
      * such as ending signs.
+     * We also discard the multi-line clusters made of aligned ledgers.
      * <p>
      * Test for discarding candidates (any condition may apply)
      * <ul>
      * <li>Being way too short (shorter than minStaffLength, applies to ANY cluster)
+     * <li>Being stuck to a much more filled cluster (applies to multi-line clusters only)
      * <li>Being sloped (test performed only on non-sloped sheets)
      * <li>Being almost void (many holes in it)
      * <li>No significant barline peak found.
@@ -1247,6 +1249,9 @@ public class LinesRetriever
                 .peek(cl -> logger.debug("Too short {} at {}", cl, cl.getBounds())) //
                 .collect(Collectors.toList());
         allClusters.removeAll(shortClusters);
+
+        // Purge the clusters made of ledgers
+        purgeLedgerClusters(allClusters);
 
         // Retrieve the 1-line clusters
         final List<LineCluster> oneLines = allClusters.stream() //
@@ -1284,6 +1289,36 @@ public class LinesRetriever
             allClusters.removeAll(emptyOneLines);
             oneLines.removeAll(emptyOneLines);
         }
+    }
+
+    //---------------------//
+    // purgeLedgerClusters //
+    //---------------------//
+    /**
+     * Remove the multi-line clusters which are made of ledgers.
+     * <p>
+     * When many notes lie away from the staff, their ledgers are aligned from one note to the
+     * next, with the same interline as the staff, and thus can be taken for the lines of another
+     * staff.
+     * Such a cluster is stuck to the staff the ledgers belong to, a position where there is no room
+     * for another staff, and it is mostly made of holes.
+     *
+     * @param allClusters (input/output) the collection to be purged, not yet sorted
+     */
+    private void purgeLedgerClusters (List<LineCluster> allClusters)
+    {
+        final List<LineCluster> ledgerClusters = allClusters.stream() //
+                .filter(cl -> !cl.isOneLine()) //
+                .filter(
+                        cl -> allClusters.stream().anyMatch(
+                                other -> isMadeOfLedgers(
+                                        cl,
+                                        other,
+                                        params.maxLedgersLengthRatio,
+                                        params.maxLedgersGapRatio))) //
+                .peek(cl -> logger.info(ct.trans("made.of.ledgers", cl, cl.getBounds()))) //
+                .collect(Collectors.toList());
+        allClusters.removeAll(ledgerClusters);
     }
 
     //-----------------------------------//
@@ -1885,6 +1920,50 @@ public class LinesRetriever
         }
     }
 
+    //-----------------//
+    // isMadeOfLedgers //
+    //-----------------//
+    /**
+     * Check whether the provided cluster is made of the ledgers of the other cluster.
+     *
+     * @param cluster        the cluster to check
+     * @param other          the potential staff
+     * @param maxLengthRatio maximum true length of cluster, as a ratio of staff true length
+     * @param maxGapRatio    maximum gap between staff and cluster, as a ratio of staff interline
+     * @return true if so
+     */
+    static boolean isMadeOfLedgers (LineCluster cluster,
+                                    LineCluster other,
+                                    double maxLengthRatio,
+                                    double maxGapRatio)
+    {
+        if ((cluster == other) || other.isOneLine()) {
+            return false;
+        }
+
+        // Significantly less filled than the staff?
+        if (cluster.getTrueLength() > (maxLengthRatio * other.getTrueLength())) {
+            return false;
+        }
+
+        // Vertical gap, measured at the middle of the common abscissa range
+        final Rectangle b1 = cluster.getBounds();
+        final Rectangle b2 = other.getBounds();
+        final int xLeft = Math.max(b1.x, b2.x);
+        final int xRight = Math.min(b1.x + b1.width, b2.x + b2.width);
+
+        if (xLeft >= xRight) {
+            return false;
+        }
+
+        final double xMid = (xLeft + xRight) / 2.0;
+        final double above = other.getFirstLine().yAt(xMid) - cluster.getLastLine().yAt(xMid);
+        final double below = cluster.getFirstLine().yAt(xMid) - other.getLastLine().yAt(xMid);
+        final double gap = Math.max(above, below);
+
+        return (gap > 0) && (gap <= (maxGapRatio * other.getInterline()));
+    }
+
     //---------//
     // slopeAt //
     //---------//
@@ -1970,6 +2049,14 @@ public class LinesRetriever
                 "tangent",
                 0.001,
                 "Maximum absolute slope value for a 1-line staff on perfect sheet");
+
+        private final Constant.Ratio maxLedgersLengthRatio = new Constant.Ratio(
+                0.5,
+                "Maximum true length of a cluster of ledgers (as ratio of staff true length)");
+
+        private final Constant.Ratio maxLedgersGapRatio = new Constant.Ratio(
+                1.5,
+                "Maximum gap between staff and cluster of ledgers (as ratio of staff interline)");
 
         private final Constant.Ratio minTrueLengthRatio = new Constant.Ratio(
                 0.3,
@@ -2264,6 +2351,10 @@ public class LinesRetriever
         /** Maximum right indentation. */
         final int maxRightIndentation;
 
+        final double maxLedgersLengthRatio;
+
+        final double maxLedgersGapRatio;
+
         final double minTrueLengthRatio;
 
         /**
@@ -2302,6 +2393,8 @@ public class LinesRetriever
                     scale.toPixelsDouble(constants.maxStickerExtension));
             minSlope = constants.minSlope.getValue();
             maxOneLineSlope = constants.maxOneLineSlope.getValue();
+            maxLedgersLengthRatio = constants.maxLedgersLengthRatio.getValue();
+            maxLedgersGapRatio = constants.maxLedgersGapRatio.getValue();
             minTrueLengthRatio = constants.minTrueLengthRatio.getValue();
 
             if (logger.isDebugEnabled()) {
