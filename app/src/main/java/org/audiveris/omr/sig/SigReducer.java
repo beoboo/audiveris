@@ -27,6 +27,8 @@ import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.math.LineUtil;
+import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.Scale;
@@ -99,6 +101,7 @@ import org.slf4j.LoggerFactory;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1026,6 +1029,56 @@ public class SigReducer
         return modifs;
     }
 
+    //-----------------------//
+    // checkHooksWithinStems //
+    //-----------------------//
+    /**
+     * Discard the hooks found beyond the end of a beamed stem.
+     * <p>
+     * A stem goes up to its outermost beam. So, when a stem already ends on a full beam, a hook
+     * located farther away and not reached by the stem is something else, typically a fingering
+     * digit printed next to the beam.
+     *
+     * @return the count of modifications done
+     */
+    private int checkHooksWithinStems ()
+    {
+        logger.debug("S#{} checkHooksWithinStems", system.getId());
+
+        int modifs = 0;
+
+        for (Inter inter : sig.inters(BeamHookInter.class)) {
+            final Set<Relation> rels = sig.getRelations(inter, BeamStemRelation.class);
+
+            if (inter.isManual() || rels.isEmpty()) {
+                continue;
+            }
+
+            boolean beyond = true;
+
+            for (Relation rel : rels) {
+                final StemInter stem = (StemInter) sig.getOppositeInter(inter, rel);
+
+                if (!isBeyondBeams(stem, inter.getCenter().y, ((BeamStemRelation) rel).getDy())) {
+                    beyond = false;
+
+                    break;
+                }
+            }
+
+            if (beyond) {
+                if (inter.isVip()) {
+                    logger.info("VIP {} is beyond the end of its stem", inter);
+                }
+
+                inter.remove();
+                modifs++;
+            }
+        }
+
+        return modifs;
+    }
+
     //---------------------//
     // checkIsolatedAlters //
     //---------------------//
@@ -1823,6 +1876,36 @@ public class SigReducer
         return found;
     }
 
+    //---------------//
+    // isBeyondBeams //
+    //---------------//
+    /**
+     * Tell whether a hook is beyond a full beam of the stem, and not reached by the stem.
+     *
+     * @param stem the stem
+     * @param y    ordinate of the hook
+     * @param gap  vertical gap between stem and hook, in interlines
+     * @return true if so
+     */
+    private boolean isBeyondBeams (StemInter stem,
+                                   int y,
+                                   double gap)
+    {
+        final Point2D middle = PointUtil.middle(stem.getMedian());
+
+        for (Relation rel : sig.getRelations(stem, BeamStemRelation.class)) {
+            if (sig.getOppositeInter(stem, rel) instanceof BeamInter beam) {
+                final double yBeam = LineUtil.yAtX(beam.getMedian(), middle.getX());
+
+                if (isBeyondBeam(middle.getY(), yBeam, y, gap)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     //------------//
     // isSameNote //
     //------------//
@@ -2418,6 +2501,28 @@ public class SigReducer
         return false;
     }
 
+    //--------------//
+    // isBeyondBeam //
+    //--------------//
+    /**
+     * Tell whether a hook is beyond a full beam, and not reached by their stem.
+     *
+     * @param yMiddle ordinate of the stem middle
+     * @param yBeam   ordinate of the full beam
+     * @param yHook   ordinate of the hook
+     * @param gap     vertical gap between stem and hook, in interlines
+     * @return true if so
+     */
+    static boolean isBeyondBeam (double yMiddle,
+                                 double yBeam,
+                                 double yHook,
+                                 double gap)
+    {
+        return (gap > constants.maxOuterHookGap.getValue()) //
+                && (((yHook < yBeam) && (yBeam < yMiddle)) || ((yHook > yBeam)
+                        && (yBeam > yMiddle)));
+    }
+
     //-------------------//
     // wordMatchesSymbol //
     //-------------------//
@@ -2463,6 +2568,9 @@ public class SigReducer
             deleted.addAll(contextualizeAndPurge());
 
             modifs += checkBeamsHaveBothStems();
+            deleted.addAll(contextualizeAndPurge());
+
+            modifs += checkHooksWithinStems();
             deleted.addAll(contextualizeAndPurge());
 
             modifs += checkStemEndingHeads();
@@ -2584,6 +2692,11 @@ public class SigReducer
         private final Scale.Fraction maxTupletSlurWidth = new Scale.Fraction(
                 3,
                 "Maximum width for slur around tuplet");
+
+        private final Constant.Double maxOuterHookGap = new Constant.Double(
+                "interlines",
+                0.1,
+                "Maximum vertical gap between a stem and a hook located beyond a full beam");
 
         private final Constant.Ratio wholeHeadGrade = new Constant.Ratio(
                 0.6,
