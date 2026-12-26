@@ -601,6 +601,24 @@ public class DotFactory
         }
     }
 
+    //---------//
+    // isPiece //
+    //---------//
+    /**
+     * Report whether the dot candidate looks like a piece of some larger sign.
+     *
+     * @param dot the dot candidate
+     * @return true if so
+     */
+    private boolean isPiece (Dot dot)
+    {
+        final Rectangle box = dot.getBounds();
+        final Staff staff = system.getClosestStaff(GeoUtil.center2D(box));
+
+        // The usual size of dots is not known yet
+        return SpeckDots.isPiece(system.getSheet(), box, staff.getSpecificInterline(), 0);
+    }
+
     //---------------//
     // lateDotChecks //
     //---------------//
@@ -616,17 +634,26 @@ public class DotFactory
         // which is then left with no head.
         // For the same reason, the dots too weak to stand on their own come after all the
         // others: a speck next to a chord must not take a head before the dots of the chord.
+        // And the pieces of other signs, whatever their grade, come at the very end.
         final int maxColumnDx = system.getSheet().getScale().toPixels(constants.maxColumnDx);
         final List<Dot> sorted = sortedByColumn(dots, Dot::getBounds, maxColumnDx);
         dots.clear();
 
-        for (boolean strong : new boolean[] { true, false }) {
-            for (Dot dot : sorted) {
-                if (isStrong(dot) == strong) {
-                    dots.add(dot);
-                }
+        final List<Dot> weaks = new ArrayList<>();
+        final List<Dot> pieces = new ArrayList<>();
+
+        for (Dot dot : sorted) {
+            if (isPiece(dot)) {
+                pieces.add(dot);
+            } else if (isStrong(dot)) {
+                dots.add(dot);
+            } else {
+                weaks.add(dot);
             }
         }
+
+        dots.addAll(weaks);
+        dots.addAll(pieces);
 
         // Run all late checks
         lateAugmentationChecks(); // Note-Dot and Note-Dot-Dot configurations

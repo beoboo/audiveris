@@ -72,6 +72,37 @@ public class SpeckDotsTest
         assertEquals(0, SpeckDots.blobArea(image, new Rectangle(20, 20, 7, 7), 20));
     }
 
+    /** A true dot may touch the end of a ledger, a piece of a larger sign is not a dot. */
+    @Test
+    public void testRoundness ()
+    {
+        // Dot of diameter 9, alone
+        final ByteProcessor alone = image();
+        disc(alone, 50, 50, 4.5);
+        assertTrue(roundness(alone, new Rectangle(46, 46, 9, 9)) > 0.95);
+
+        // The same dot, after the end of a ledger
+        final ByteProcessor dotLedger = image();
+        disc(dotLedger, 50, 50, 4.5);
+        fill(dotLedger, 20, 49, 27, 2);
+        assertTrue(roundness(dotLedger, new Rectangle(46, 46, 9, 9)) > 0.8);
+
+        // End of a ledger
+        final ByteProcessor ledger = image();
+        fill(ledger, 20, 49, 33, 3);
+        assertTrue(roundness(ledger, new Rectangle(47, 49, 6, 3)) < 0.8);
+
+        // Edge of a head
+        final ByteProcessor head = image();
+        disc(head, 40, 50, 12);
+        assertTrue(roundness(head, new Rectangle(46, 46, 6, 9)) < 0.8);
+
+        // Bar of a sharp
+        final ByteProcessor bar = image();
+        fill(bar, 48, 30, 3, 40);
+        assertTrue(roundness(bar, new Rectangle(48, 45, 3, 10)) < 0.8);
+    }
+
     /** Sizes met on real pages. */
     @Test
     public void testSpeck ()
@@ -96,6 +127,20 @@ public class SpeckDotsTest
         assertEquals(0, SpeckDots.usualSize(List.of(0.4, 0.2, 0.41, 0.39), 5), 0.001);
     }
 
+    private static void disc (ByteProcessor image,
+                              int x0,
+                              int y0,
+                              double radius)
+    {
+        for (int x = 0; x < image.getWidth(); x++) {
+            for (int y = 0; y < image.getHeight(); y++) {
+                if (Math.hypot(x - x0, y - y0) <= radius) {
+                    image.set(x, y, 0);
+                }
+            }
+        }
+    }
+
     private static void fill (ByteProcessor image,
                               int x,
                               int y,
@@ -116,6 +161,12 @@ public class SpeckDotsTest
         image.fill();
 
         return image;
+    }
+
+    private static double roundness (ByteProcessor image,
+                                     Rectangle box)
+    {
+        return SpeckDots.roundness(image, image, box, 8, 1.6);
     }
 
     private static boolean speck (double size,

@@ -61,6 +61,11 @@ import java.util.Set;
  * The glyph of a true dot may be only a part of the printed dot, so the size is measured on the
  * whole blob of ink the glyph belongs to, in the binary image.
  * <p>
+ * When this ink is part of something larger, even without the staff lines, the dot is generally a
+ * piece of it: end of a ledger, edge of a head, bar of a sharp...
+ * But a true dot may also touch its neighbor. We can then still see a round spot of the usual size,
+ * with nearly nothing around it.
+ * <p>
  * This must be done after the reduction of the LINKS step: before it, there are many weak dots which
  * are not dots, and the usual size would be wrong.
  */
@@ -107,6 +112,9 @@ public class SpeckDots
             return;
         }
 
+        // The dots which are part of something larger
+        final List<AugmentationDotInter> attached = new ArrayList<>();
+
         // The size of each dot. The same ink may have several interpretations: count it once.
         final Map<AugmentationDotInter, Double> augmentations = new LinkedHashMap<>();
         final Map<Rectangle, Double> sizes = new LinkedHashMap<>();
@@ -121,13 +129,16 @@ public class SpeckDots
                 final Staff staff = inter.getStaff();
                 final int interline = (staff != null) ? staff.getSpecificInterline()
                         : scale.getInterline();
-                final int area = blobArea(
-                        binary,
-                        box,
-                        (int) Math.rint(interline * constants.maxExtent.getValue()));
+                final int maxExtent = (int) Math.rint(interline * constants.maxExtent.getValue());
+                final int area = blobArea(binary, box, maxExtent);
 
                 if (area == 0) {
-                    continue; // Not an isolated blob
+                    // Not an isolated blob
+                    if ((inter instanceof AugmentationDotInter dot) && !dot.isManual()) {
+                        attached.add(dot);
+                    }
+
+                    continue;
                 }
 
                 final double size = Math.sqrt(area) / interline;
@@ -154,14 +165,44 @@ public class SpeckDots
                             String.format("%.3f", usual));
                 }
 
-                // A dot which depends only on this one goes with it
-                final AugmentationDotInter second = dot.getSecondAugmentationDot();
-                dot.remove();
-
-                if ((second != null) && !second.isRemoved() && second.checkAbnormal()) {
-                    second.remove();
-                }
+                discard(dot);
             }
+        }
+
+        for (AugmentationDotInter dot : attached) {
+            if (dot.isRemoved()) {
+                continue;
+            }
+
+            final Staff staff = dot.getStaff();
+            final int interline = (staff != null) ? staff.getSpecificInterline()
+                    : scale.getInterline();
+
+            if (isPiece(sheet, dot.getBounds(), interline, usual)) {
+                if (dot.isVip() || logger.isDebugEnabled()) {
+                    logger.info("{} is a piece of something else", dot);
+                }
+
+                discard(dot);
+            }
+        }
+    }
+
+    //---------//
+    // discard //
+    //---------//
+    /**
+     * Remove the provided dot, and the second dot which depends only on it, if any.
+     *
+     * @param dot the dot to remove
+     */
+    private void discard (AugmentationDotInter dot)
+    {
+        final AugmentationDotInter second = dot.getSecondAugmentationDot();
+        dot.remove();
+
+        if ((second != null) && !second.isRemoved() && second.checkAbnormal()) {
+            second.remove();
         }
     }
 
@@ -221,6 +262,48 @@ public class SpeckDots
         return blob.size();
     }
 
+    //---------//
+    // isPiece //
+    //---------//
+    /**
+     * Tell whether the item at the provided location is just a piece of something larger, rather
+     * than a dot, be it isolated or touching another sign.
+     *
+     * @param sheet     the containing sheet
+     * @param box       bounds of the item
+     * @param interline the staff interline
+     * @param usual     usual size of the dots in the page, 0 if not known
+     * @return true if so
+     */
+    static boolean isPiece (Sheet sheet,
+                            Rectangle box,
+                            int interline,
+                            double usual)
+    {
+        final ByteProcessor binary = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+        final ByteProcessor noStaff = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+
+        if ((binary == null) || (noStaff == null)) {
+            return false;
+        }
+
+        final int maxExtent = (int) Math.rint(interline * constants.maxExtent.getValue());
+
+        // Isolated, or linked to the rest just by a staff line?
+        if ((blobArea(binary, box, maxExtent) != 0) || (blobArea(noStaff, box, maxExtent) != 0)) {
+            return false;
+        }
+
+        final double size = (usual != 0) ? usual : constants.defaultSize.getValue();
+
+        return roundness(
+                binary,
+                noStaff,
+                box,
+                size * interline,
+                interline * constants.ringWidth.getValue()) < constants.minRoundness.getValue();
+    }
+
     //-------//
     // isDot //
     //-------//
@@ -248,6 +331,91 @@ public class SpeckDots
                             double minRatio)
     {
         return (size < minSize) || (size < (usual * minRatio));
+    }
+
+    //-------//
+    // isInk //
+    //-------//
+    private static boolean isInk (ByteProcessor image,
+                                  int x,
+                                  int y)
+    {
+        return (x >= 0) && (x < image.getWidth()) && (y >= 0) && (y < image.getHeight())
+                && (image.get(x, y) == 0);
+    }
+
+    //-----------//
+    // roundness //
+    //-----------//
+    /**
+     * Tell how much the ink around the provided location looks like a round dot, perhaps touching
+     * another sign.
+     * <p>
+     * This is the part of a disc filled with ink, minus the part of the ring around it which has
+     * ink as well. The location may be a bit off, so the best one nearby is used.
+     *
+     * @param binary    the binary image
+     * @param noStaff   the binary image without the staff lines
+     * @param box       where to look for the dot
+     * @param size      size (square root of area) of a dot, in pixels
+     * @param ringWidth width of the ring, in pixels
+     * @return the roundness value, 1 for an isolated dot
+     */
+    static double roundness (ByteProcessor binary,
+                             ByteProcessor noStaff,
+                             Rectangle box,
+                             double size,
+                             double ringWidth)
+    {
+        final double radius = size / Math.sqrt(Math.PI);
+        final double discRadius = 0.9 * radius; // The edge of a printed dot is not so clean
+        final double ringMin = 1.3 * radius;
+        final double ringMax = ringMin + Math.max(1.01, ringWidth);
+        final int reach = (int) Math.ceil(ringMax);
+        final List<Point> disc = new ArrayList<>();
+        final List<Point> ring = new ArrayList<>();
+
+        for (int y = -reach; y <= reach; y++) {
+            for (int x = -reach; x <= reach; x++) {
+                final double d = Math.hypot(x, y);
+
+                if (d <= discRadius) {
+                    disc.add(new Point(x, y));
+                } else if ((d > ringMin) && (d <= ringMax)) {
+                    ring.add(new Point(x, y));
+                }
+            }
+        }
+
+        final int shift = (int) radius + 1;
+        final int x0 = (int) Math.rint(box.x + ((box.width - 1) / 2.0));
+        final int y0 = (int) Math.rint(box.y + ((box.height - 1) / 2.0));
+        double best = -1;
+
+        for (int y = y0 - shift; y <= (y0 + shift); y++) {
+            for (int x = x0 - shift; x <= (x0 + shift); x++) {
+                int inDisc = 0;
+                int inRing = 0;
+
+                for (Point p : disc) {
+                    if (isInk(binary, x + p.x, y + p.y)) {
+                        inDisc++;
+                    }
+                }
+
+                for (Point p : ring) {
+                    if (isInk(noStaff, x + p.x, y + p.y)) {
+                        inRing++;
+                    }
+                }
+
+                best = Math.max(
+                        best,
+                        ((double) inDisc / disc.size()) - ((double) inRing / ring.size()));
+            }
+        }
+
+        return best;
     }
 
     //-----------//
@@ -294,5 +462,17 @@ public class SpeckDots
         private final Constant.Ratio maxExtent = new Constant.Ratio(
                 1.0,
                 "Maximum extent of an isolated blob around a dot, in interlines");
+
+        private final Constant.Ratio defaultSize = new Constant.Ratio(
+                0.42,
+                "Size of a dot when the usual size in the page is not known, in interlines");
+
+        private final Constant.Ratio ringWidth = new Constant.Ratio(
+                0.08,
+                "Width of the ring checked around a dot, in interlines");
+
+        private final Constant.Ratio minRoundness = new Constant.Ratio(
+                0.8,
+                "Minimum roundness of a dot which touches another sign");
     }
 }
