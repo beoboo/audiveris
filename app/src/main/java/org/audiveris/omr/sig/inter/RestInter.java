@@ -26,6 +26,7 @@ import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
+import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -43,9 +44,11 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 
 import javax.xml.bind.annotation.XmlRootElement;
@@ -151,6 +154,7 @@ public class RestInter
      * Try to create a Rest inter.
      * <p>
      * A rest cannot be too close abscissa-wise to a head-chord.
+     * And a whole or half rest cannot touch a beam: it is a piece of beam.
      *
      * @param glyph            underlying glyph
      * @param shape            precise shape
@@ -177,6 +181,16 @@ public class RestInter
         final Measure measure = restStaff.getPart().getMeasureAt(centroid);
 
         if (measure == null) {
+            return null;
+        }
+
+        // Check for a piece of beam
+        if (((shape == Shape.WHOLE_REST) || (shape == Shape.HALF_REST)) && isPieceOfBeam(
+                glyph.getBounds(),
+                system.getSig().inters(AbstractBeamInter.class),
+                system.getSheet().getScale().toPixelsDouble(constants.maxBeamGap))) {
+            logger.debug("Piece of beam taken for a rest glyph#{}", glyph.getId());
+
             return null;
         }
 
@@ -223,6 +237,46 @@ public class RestInter
         return restInter;
     }
 
+    //---------------//
+    // isPieceOfBeam //
+    //---------------//
+    /**
+     * Report whether a rectangular glyph lies right against a beam.
+     * <p>
+     * When a beam is only partly recognized, a piece of the ink left over looks like a whole or a
+     * half rest, but no real rest touches a beam.
+     *
+     * @param box    the glyph bounds
+     * @param beams  the beams in system
+     * @param maxGap maximum vertical gap between glyph and beam, in pixels
+     * @return true if so
+     */
+    static boolean isPieceOfBeam (Rectangle box,
+                                  Collection<Inter> beams,
+                                  double maxGap)
+    {
+        final double x = box.getCenterX();
+
+        for (Inter inter : beams) {
+            final AbstractBeamInter beam = (AbstractBeamInter) inter;
+            final Line2D median = beam.getMedian();
+
+            if ((median == null) || (x < median.getX1()) || (x > median.getX2())) {
+                continue;
+            }
+
+            final double y = LineUtil.yAtX(median, x);
+            final double gap = Math.max(box.y - y, y - (box.y + box.height)) //
+                    - (beam.getHeight() / 2);
+
+            if (gap <= maxGap) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -231,6 +285,10 @@ public class RestInter
     private static class Constants
             extends ConstantSet
     {
+        private final Scale.Fraction maxBeamGap = new Scale.Fraction(
+                0.15,
+                "Maximum vertical gap between a beam and a piece of it taken for a rest");
+
         private final Constant.Double suspiciousPitchPosition = new Constant.Double(
                 "PitchPosition",
                 2.0,
