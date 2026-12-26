@@ -109,6 +109,9 @@ public class LinksStep
         // below (ties, pitch-dependent chores) reads clef state -- see ResidualClefBuilder.
         new ResidualClefBuilder(sheet).process();
 
+        // Apply to both staves the octave shifts printed with "both hands"
+        new BothHandsShifts(sheet).process();
+
         // Check for ties in same staff, now that head alterations and clef changes are available
         for (SystemInfo system : sheet.getSystems()) {
             List<Inter> systemHeadChords = system.getSig().inters(HeadChordInter.class);

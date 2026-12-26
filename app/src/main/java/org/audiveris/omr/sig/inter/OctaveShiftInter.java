@@ -210,6 +210,24 @@ public class OctaveShiftInter
     }
 
     /**
+     * Creates a new <code>OctaveShiftInter</code> object, which applies to another staff a shift
+     * printed only once for both.
+     *
+     * @param other the shift as printed
+     * @param staff the other staff
+     */
+    public OctaveShiftInter (OctaveShiftInter other,
+                             Staff staff)
+    {
+        this(other.getGlyph(), other.getShape(), other.getKind(), other.getGrade());
+        this.line = new Line2D.Double(other.line.getP1(), other.line.getP2());
+        this.valueWidth = other.valueWidth;
+        this.valueHeight = other.valueHeight;
+        setHookCopy(other.hookEnd);
+        setStaff(staff);
+    }
+
+    /**
      * Creates a new <code>OctaveShiftInter</code> object, with all geometry parameters.
      *
      * @param shape   shift shape (OTTAVA, QUINDICESIMA or VENTIDUESIMA)
