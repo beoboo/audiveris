@@ -105,6 +105,10 @@ public class LinksStep
                              Void context)
         throws StepException
     {
+        // Discard the specks taken for augmentation dots, by comparison with all dots of the sheet,
+        // now that the weak dots are gone
+        new SpeckDots(sheet).process();
+
         // Recover any mid-staff clef change missed by the general symbol search, before anything
         // below (ties, pitch-dependent chores) reads clef state -- see ResidualClefBuilder.
         new ResidualClefBuilder(sheet).process();
