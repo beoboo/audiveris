@@ -22,6 +22,8 @@
 package org.audiveris.omr.sheet.rhythm;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -32,6 +34,7 @@ import java.util.List;
 /**
  * Unit tests for the vertical gap that {@link TupletsBuilder} measures between a tuplet sign
  * and its chords: a number with no bracket is accepted only close to them.
+ * And for the pieces of a worn sign, which are not to be taken for its neighbors.
  */
 public class TupletsBuilderTest
 {
@@ -44,6 +47,28 @@ public class TupletsBuilderTest
             new Rectangle(1917, 2649, 25, 84));
 
     //~ Methods ------------------------------------------------------------------------------------
+
+    /** The right part of a worn "3" looks like a quarter rest. */
+    @Test
+    public void testIsPiece ()
+    {
+        final Rectangle sign = new Rectangle(1768, 2005, 17, 23);
+
+        assertTrue(
+                TupletsBuilder.isPiece(new Rectangle(1772, 2005, 13, 23), 0.368, sign, 0.787));
+    }
+
+    /** A better candidate, or one which goes beyond the sign, is a neighbor. */
+    @Test
+    public void testIsPiece_neighbor ()
+    {
+        final Rectangle sign = new Rectangle(1768, 2005, 17, 23);
+
+        assertFalse(
+                TupletsBuilder.isPiece(new Rectangle(1772, 2005, 13, 23), 0.79, sign, 0.428));
+        assertFalse(
+                TupletsBuilder.isPiece(new Rectangle(1772, 2005, 17, 53), 0.368, sign, 0.787));
+    }
 
     /** A number just above the beam: the gap is counted to the closest chord. */
     @Test

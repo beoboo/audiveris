@@ -104,6 +104,8 @@ public class TupletsBuilder
      * <p>
      * Neighborhood is limited horizontally by the measure sides and vertically by the staves above
      * and below.
+     * <p>
+     * A piece of a worn sign may also have been taken for a rest. It is not one of its neighbors.
      *
      * @param tuplet the inter of interest
      * @return the list of neighbors, sorted by euclidean distance to tuplet sign
@@ -121,6 +123,16 @@ public class TupletsBuilder
         logger.trace("{} around:{}", tuplet, stavesAround);
 
         for (AbstractChordInter chord : stack.getStandardChords()) {
+            if (chord.isRest() && !chord.isManual() && isPiece(
+                    chord.getBounds(),
+                    chord.getGrade(),
+                    tuplet.getBounds(),
+                    tuplet.getGrade())) {
+                logger.debug("{} is a piece of {}", chord, tuplet);
+
+                continue;
+            }
+
             final List<Staff> chordStaves = new ArrayList<>(chord.getStaves());
             chordStaves.retainAll(stavesAround);
 
@@ -331,7 +343,7 @@ public class TupletsBuilder
         for (Inter inter : tuplet.getSig().inters(ArticulationInter.class)) {
             final Rectangle piece = inter.getBounds();
 
-            if (!inter.isManual() && (inter.getGrade() <= tuplet.getGrade()) && box.contains(piece)
+            if (!inter.isManual() && isPiece(piece, inter.getGrade(), box, tuplet.getGrade())
                     && !box.equals(piece)) {
                 logger.debug("{} is a piece of {}", inter, tuplet);
                 inter.remove();
@@ -708,6 +720,26 @@ public class TupletsBuilder
                                           int count)
     {
         return isPlainValue(total.divides(count));
+    }
+
+    //---------//
+    // isPiece //
+    //---------//
+    /**
+     * Check whether a candidate is no more than a piece of a tuplet sign.
+     *
+     * @param box       the candidate bounds
+     * @param grade     the candidate grade
+     * @param sign      the sign bounds
+     * @param signGrade the sign grade
+     * @return true if the candidate lies within the sign and has no better grade
+     */
+    static boolean isPiece (Rectangle box,
+                            double grade,
+                            Rectangle sign,
+                            double signGrade)
+    {
+        return (grade <= signGrade) && sign.contains(box);
     }
 
     //--------------//
