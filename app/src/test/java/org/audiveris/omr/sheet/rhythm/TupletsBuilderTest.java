@@ -58,6 +58,16 @@ public class TupletsBuilderTest
                 TupletsBuilder.isPiece(new Rectangle(1772, 2005, 13, 23), 0.368, sign, 0.787));
     }
 
+    /** The end of a "Ped." mark may look like a "3". */
+    @Test
+    public void testIsPiece_pedal ()
+    {
+        final Rectangle pedal = new Rectangle(1016, 1102, 82, 45);
+
+        assertTrue(
+                TupletsBuilder.isPiece(new Rectangle(1059, 1111, 30, 36), 0.517, pedal, 0.753));
+    }
+
     /** A better candidate, or one which goes beyond the sign, is a neighbor. */
     @Test
     public void testIsPiece_neighbor ()

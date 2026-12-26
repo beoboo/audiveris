@@ -37,6 +37,7 @@ import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.PedalInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TupletInter;
 import org.audiveris.omr.sig.relation.ChordTupletRelation;
@@ -249,6 +250,33 @@ public class TupletsBuilder
         return hasLine(buffer, box, left) && hasLine(buffer, box, right);
     }
 
+    //----------------//
+    // isPieceOfPedal //
+    //----------------//
+    /**
+     * Check whether the sign is just a piece of a pedal mark, like the last letters of "Ped.".
+     * <p>
+     * It must be known before the sign is linked to chords, because they would support it against
+     * the pedal mark.
+     *
+     * @param tuplet the tuplet sign
+     * @return true if so
+     */
+    private boolean isPieceOfPedal (TupletInter tuplet)
+    {
+        for (Inter pedal : tuplet.getSig().inters(PedalInter.class)) {
+            if (isPiece(
+                    tuplet.getBounds(),
+                    tuplet.getGrade(),
+                    pedal.getBounds(),
+                    pedal.getGrade())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //------------------//
     // linkStackTuplets //
     //------------------//
@@ -267,6 +295,14 @@ public class TupletsBuilder
         for (TupletInter tuplet : tuplets) {
             if (tuplet.isVip()) {
                 logger.info("VIP linkStackTuplets for {}", tuplet);
+            }
+
+            if (!tuplet.isManual() && isPieceOfPedal(tuplet)) {
+                logger.debug("{} is a piece of a pedal mark", tuplet);
+                removePieces(tuplet);
+                tuplet.remove();
+
+                continue;
             }
 
             // Purge existing tuplet-chord relations, except manual ones if any
