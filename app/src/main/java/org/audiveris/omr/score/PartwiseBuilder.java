@@ -2649,8 +2649,8 @@ public class PartwiseBuilder
                     final ClefInter clef = current.measure.getClefBefore(note.getCenter(), staff);
                     final int displayPitch = getRestDisplayPitch(note);
                     rest.setDisplayStep(stepOf(ClefInter.noteStepOf(clef, displayPitch)));
-                    rest.setDisplayOctave(
-                            ClefInter.octaveOf(clef, displayPitch) + getOctaveShift(note));
+                    // NOTA: The location depends on the clef only, not on any octave shift
+                    rest.setDisplayOctave(ClefInter.octaveOf(clef, displayPitch));
                 }
 
                 current.pmNote.setRest(rest);
