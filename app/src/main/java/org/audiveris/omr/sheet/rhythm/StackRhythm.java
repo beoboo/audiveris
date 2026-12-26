@@ -313,6 +313,25 @@ public class StackRhythm
             return WeakRests.recover(measure) || new MeasureRhythm(measure).process();
         }
 
+        // Tuplets printed without their sign, as the continuation of signed ones?
+        final boolean mayContinue = mayContinueTuplets(
+                false,
+                implicitTuplets,
+                hasExplicitTuplets(measure),
+                hasTuplets(measure.getPrecedingInPage()));
+
+        // A measure-long chord printed just before the notes that move under it?
+        if (MeasureRhythm.processWithHeldStart(measure, implicitTuplets, false) //
+                || MeasureRhythm.processWithHeldStart(measure, false, true)
+                || (mayContinue && MeasureRhythm.processWithHeldStart(measure, true, false))) {
+            logger.debug("{} read with a chord held from the start", measure);
+
+            return true;
+        }
+
+        // Back to the plain reading
+        new MeasureRhythm(measure).process();
+
         if (implicitTuplets) {
             return false; // Implicit tuplets have just been tried
         }
@@ -327,12 +346,7 @@ public class StackRhythm
             return true;
         }
 
-        // Tuplets printed without their sign, as the continuation of signed ones?
-        if (mayContinueTuplets(
-                false,
-                false,
-                hasExplicitTuplets(measure),
-                hasTuplets(measure.getPrecedingInPage()))) {
+        if (mayContinue) {
             if (new MeasureRhythm(measure, true).process()) {
                 logger.debug("{} read with implicit tuplets", measure);
 

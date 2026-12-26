@@ -73,6 +73,32 @@ public class MeasureRhythmTest
         assertFalse(new Quality(false, 1, new Rational(1, 4)).isBetterThan(ref));
     }
 
+    /** A whole note printed just before the notes that move under it, in 4/4. */
+    @Test
+    public void testIsHeldFromStart ()
+    {
+        assertTrue(MeasureRhythm.isHeldFromStart(List.of(Rational.ONE), Rational.ONE, 87, 78));
+    }
+
+    /** No room under a shorter chord, even if another chord of the slot is held. */
+    @Test
+    public void testIsHeldFromStart_shorter ()
+    {
+        final Rational half = new Rational(1, 2);
+        assertFalse(MeasureRhythm.isHeldFromStart(List.of(half), Rational.ONE, 87, 78));
+        assertFalse(
+                MeasureRhythm.isHeldFromStart(List.of(Rational.ONE, half), Rational.ONE, 87, 78));
+    }
+
+    /** A half note followed by quarters, where 4/4 was read as 2/4, or no signature is known. */
+    @Test
+    public void testIsHeldFromStart_wrongSignature ()
+    {
+        final List<Rational> half = List.of(new Rational(1, 2));
+        assertFalse(MeasureRhythm.isHeldFromStart(half, new Rational(1, 2), 150, 100));
+        assertFalse(MeasureRhythm.isHeldFromStart(half, null, 87, 78));
+    }
+
     /**
      * A chord that comes too late for the measure goes at the first end of the previous chords, if
      * that is still within the measure.

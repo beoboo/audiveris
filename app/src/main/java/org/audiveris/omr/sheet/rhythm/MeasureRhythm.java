@@ -22,6 +22,8 @@
 package org.audiveris.omr.sheet.rhythm;
 
 import org.audiveris.omr.GlobalMessages;
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.math.Rational;
 import static org.audiveris.omr.math.Rational.THREE_OVER_TWO;
 import static org.audiveris.omr.math.Rational.TWO_OVER_THREE;
@@ -91,6 +93,8 @@ public class MeasureRhythm
 {
     //~ Static fields/initializers -----------------------------------------------------------------
 
+    private static final Constants constants = new Constants();
+
     private static final Logger logger = LoggerFactory.getLogger(MeasureRhythm.class);
 
     private static final Translator ct = new Translator();
@@ -120,6 +124,12 @@ public class MeasureRhythm
 
     /** True to guess a time offset for a chord that would get none. */
     private final boolean guessTimes;
+
+    /** True to start the measure with the chords that follow a measure-long chord. */
+    private final boolean heldStart;
+
+    /** Chords moved to the start of the measure, under a measure-long chord. */
+    private final Set<AbstractChordInter> movedChords = new LinkedHashSet<>();
 
     /** Companion in charge of chords relationships and narrow slots. */
     private SlotsRetriever narrowSlotsRetriever;
@@ -152,7 +162,7 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
-        this(measure, implicitTuplets, false, false);
+        this(measure, implicitTuplets, false, false, false);
     }
 
     /**
@@ -163,16 +173,20 @@ public class MeasureRhythm
      *                        disagree
      * @param beamTuplets     true to first assign tuplets to the beam groups that look like tuplets
      * @param guessTimes      true to guess a time offset for a chord that would get none
+     * @param heldStart       true to start the measure with the chords that follow a measure-long
+     *                        chord
      */
     private MeasureRhythm (Measure measure,
                            boolean implicitTuplets,
                            boolean beamTuplets,
-                           boolean guessTimes)
+                           boolean guessTimes,
+                           boolean heldStart)
     {
         this.measure = measure;
         this.implicitTuplets = implicitTuplets;
         this.beamTuplets = beamTuplets;
         this.guessTimes = guessTimes;
+        this.heldStart = heldStart;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
@@ -542,6 +556,71 @@ public class MeasureRhythm
         return false;
     }
 
+    //-----------------//
+    // isHeldFromStart //
+    //-----------------//
+    /**
+     * Tell whether the chords of the second slot start together with the chords of the first slot.
+     * <p>
+     * Nothing can come after a chord that already fills the measure. When something does, the long
+     * chord is held under a moving voice, and was printed a bit before it.
+     * <p>
+     * If the long chord is followed by a wider space than the next chord is, it is more likely
+     * that the time signature is wrong and that the chords are really in sequence.
+     *
+     * @param durations durations of the chords in the first slot
+     * @param expected  expected duration of the measure, perhaps null
+     * @param gap       distance from first slot to second slot
+     * @param nextGap   distance from second slot to third slot
+     * @return true if both slots start together
+     */
+    static boolean isHeldFromStart (Collection<Rational> durations,
+                                    Rational expected,
+                                    int gap,
+                                    int nextGap)
+    {
+        if ((expected == null) || (gap > (constants.maxHeldGapRatio.getValue() * nextGap))) {
+            return false;
+        }
+
+        return durations.stream().allMatch(d -> d.compareTo(expected) >= 0);
+    }
+
+    //----------------//
+    // mergeHeldStart //
+    //----------------//
+    /**
+     * Merge the second slot into the first one, if all the chords of the first slot are held for
+     * the whole measure.
+     */
+    private void mergeHeldStart ()
+    {
+        while (slots.size() > 2) {
+            final CompoundSlot first = slots.get(0);
+            final CompoundSlot second = slots.get(1);
+
+            if (!isHeldFromStart(
+                    first.getChords().stream().map(AbstractChordInter::getDuration).toList(),
+                    measure.getStack().getExpectedDuration(),
+                    second.getXOffset() - first.getXOffset(),
+                    slots.get(2).getXOffset() - second.getXOffset())) {
+                return;
+            }
+
+            logger.debug("{} {} starts with {}", measure, second, first);
+
+            final List<MeasureSlot> members = new ArrayList<>(first.getMembers());
+            members.addAll(second.getMembers());
+            movedChords.addAll(second.getChords());
+            slots.remove(1);
+            slots.set(0, new CompoundSlot(1, measure, members));
+
+            for (int i = 1; i < slots.size(); i++) {
+                slots.get(i).setId(i + 1);
+            }
+        }
+    }
+
     //--------------//
     // mergeTuplets //
     //--------------//
@@ -635,6 +714,7 @@ public class MeasureRhythm
             // Retrieve narrow slots
             slots.clear();
             guessedChords.clear();
+            movedChords.clear();
             narrowSlotsRetriever = new SlotsRetriever(measure, false); // Narrow
 
             final List<MeasureSlot> narrowSlots = narrowSlotsRetriever.buildSlots();
@@ -653,6 +733,11 @@ public class MeasureRhythm
             slots.addAll(buildCompoundSlots(narrowSlots, wideSlots));
             if (logger.isTraceEnabled()) {
                 dumpSlots("compoundSlots", slots);
+            }
+
+            // Chords printed just after a chord that already fills the measure
+            if (heldStart) {
+                mergeHeldStart();
             }
 
             // Starting chords (measure-long rests plus chords of first slot)
@@ -723,7 +808,7 @@ public class MeasureRhythm
             return null;
         }
 
-        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true, guessTimes);
+        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true, guessTimes, false);
         final boolean ok = rhythm.process();
         final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
 
@@ -756,9 +841,42 @@ public class MeasureRhythm
      */
     static Quality processWithGuess (Measure measure)
     {
-        final boolean ok = new MeasureRhythm(measure, false, false, true).process();
+        final boolean ok = new MeasureRhythm(measure, false, false, true, false).process();
 
         return Quality.of(measure, ok);
+    }
+
+    //----------------------//
+    // processWithHeldStart //
+    //----------------------//
+    /**
+     * Process a measure where a measure-long chord is held above or under a moving voice, and was
+     * printed a bit before it.
+     * <p>
+     * This reading makes sense only if the moving voice exactly fills the measure. Otherwise, the
+     * voice may well start later, after a rest that was not recognized.
+     *
+     * @param measure         the measure to process
+     * @param implicitTuplets true to look for tuplets that have no printed sign, wherever times
+     *                        disagree
+     * @param beamTuplets     true to take as tuplets the beam groups that look like tuplets
+     * @return true if this reading applies and is correct
+     */
+    static boolean processWithHeldStart (Measure measure,
+                                         boolean implicitTuplets,
+                                         boolean beamTuplets)
+    {
+        final Rational expected = measure.getStack().getExpectedDuration();
+        final MeasureRhythm rhythm = new MeasureRhythm(
+                measure,
+                implicitTuplets,
+                beamTuplets,
+                false,
+                true);
+
+        return rhythm.process() && !rhythm.movedChords.isEmpty() //
+                && rhythm.movedChords.stream().allMatch(
+                        ch -> expected.equals(ch.getVoice().getLastChord().getEndTime()));
     }
 
     //-----------------------//
@@ -962,6 +1080,17 @@ public class MeasureRhythm
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio maxHeldGapRatio = new Constant.Ratio(
+                1.25,
+                "Maximum space after a measure-long chord, relative to the space that follows");
+    }
 
     //---------//
     // Quality //
