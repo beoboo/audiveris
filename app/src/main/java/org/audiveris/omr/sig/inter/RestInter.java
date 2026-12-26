@@ -205,6 +205,13 @@ public class RestInter
             return null;
         }
 
+        // Check for a digit "7", far from any note
+        if (isLost(centroid, shape, restStaff, system)) {
+            logger.debug("Item too far to be a rest glyph#{}", glyph.getId());
+
+            return null;
+        }
+
         // Check horizontal position WRT head-chords
         final int minDx = system.getSheet().getScale().toPixels(constants.minInterChordDx);
         final Rectangle glyphBox = glyph.getBounds();
@@ -246,6 +253,88 @@ public class RestInter
         restStaff.addNote(restInter);
 
         return restInter;
+    }
+
+    //----------//
+    // isBeyond //
+    //----------//
+    /**
+     * Report whether an item located out of the staff is too far from the staff and from all the
+     * notes nearby to be a rest.
+     *
+     * @param pitch    pitch of the item with respect to the staff
+     * @param edge     pitch of the last staff line, as a positive value
+     * @param notes    pitches of the notes nearby, with respect to the same staff
+     * @param maxDelta maximum distance, in pitches
+     * @return true if so
+     */
+    static boolean isBeyond (double pitch,
+                             double edge,
+                             Collection<Double> notes,
+                             double maxDelta)
+    {
+        final double distance = Math.abs(pitch);
+
+        if ((distance - edge) <= maxDelta) {
+            return false;
+        }
+
+        for (double note : notes) {
+            if (Math.abs(note - pitch) <= maxDelta) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //--------//
+    // isLost //
+    //--------//
+    /**
+     * Report whether a candidate for a short rest is far from the staff with no note around.
+     * <p>
+     * In chord symbols like "G7" and in fingerings, a "7" looks like an eighth rest.
+     * But a rest gets out of the staff only to leave some room to the notes of another voice, hence
+     * it is always close to the staff or to some notes.
+     * <p>
+     * This does not apply to the longer rests, which do not look like a digit and may be found
+     * further away.
+     *
+     * @param center the center of the candidate
+     * @param shape  the rest shape
+     * @param staff  the closest staff
+     * @param system the containing system
+     * @return true if so
+     */
+    private static boolean isLost (Point center,
+                                   Shape shape,
+                                   Staff staff,
+                                   SystemInfo system)
+    {
+        switch (shape) {
+            case EIGHTH_REST, ONE_16TH_REST, ONE_32ND_REST, ONE_64TH_REST, ONE_128TH_REST -> {}
+            default -> {
+                return false;
+            }
+        }
+
+        final double maxDx = constants.maxNoteDx.getValue() * staff.getSpecificInterline();
+        final List<Double> notes = new ArrayList<>();
+
+        for (Inter inter : system.getSig().inters(HeadInter.class)) {
+            final Point2D head = inter.getCenter2D();
+
+            if (Math.abs(head.getX() - center.x) <= maxDx) {
+                notes.add(staff.pitchPositionOf(head));
+            }
+        }
+
+        return isBeyond(
+                staff.pitchPositionOf(center),
+                staff.getLineCount() - 1,
+                notes,
+                constants.maxNoteDy.getValue());
     }
 
     //---------------//
@@ -393,6 +482,15 @@ public class RestInter
         private final Constant.Ratio maxGapSolid = new Constant.Ratio(
                 0.15,
                 "Maximum vertical gap within a quarter rest which crosses no staff line");
+
+        private final Constant.Double maxNoteDy = new Constant.Double(
+                "PitchPosition",
+                5.2,
+                "Maximum vertical distance between a short rest and the staff or a note nearby");
+
+        private final Constant.Ratio maxNoteDx = new Constant.Ratio(
+                12.0,
+                "Maximum horizontal distance between a rest and a note nearby, in interlines");
 
         private final Constant.Double suspiciousPitchPosition = new Constant.Double(
                 "PitchPosition",
