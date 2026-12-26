@@ -27,6 +27,7 @@ import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.LineUtil;
+import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -41,6 +42,8 @@ import org.audiveris.omr.util.Wrapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -155,6 +158,7 @@ public class RestInter
      * <p>
      * A rest cannot be too close abscissa-wise to a head-chord.
      * And a whole or half rest cannot touch a beam: it is a piece of beam.
+     * Nor can a rest located out of the staff be made of stacked pieces: they are fingering digits.
      *
      * @param glyph            underlying glyph
      * @param shape            precise shape
@@ -190,6 +194,13 @@ public class RestInter
                 system.getSig().inters(AbstractBeamInter.class),
                 system.getSheet().getScale().toPixelsDouble(constants.maxBeamGap))) {
             logger.debug("Piece of beam taken for a rest glyph#{}", glyph.getId());
+
+            return null;
+        }
+
+        // Check for stacked pieces
+        if (isStacked(glyph, shape, restStaff)) {
+            logger.debug("Stacked pieces taken for a rest glyph#{}", glyph.getId());
 
             return null;
         }
@@ -277,6 +288,92 @@ public class RestInter
         return false;
     }
 
+    //------------//
+    // isLargeGap //
+    //------------//
+    /**
+     * Report whether a vertical gap is too large to be a cut in a true rest.
+     *
+     * @param gap    the gap height, in interlines
+     * @param shape  the rest shape
+     * @param onLine true if the glyph crosses the first or the last staff line
+     * @return true if so
+     */
+    static boolean isLargeGap (double gap,
+                               Shape shape,
+                               boolean onLine)
+    {
+        final boolean solid = (shape == Shape.QUARTER_REST) && !onLine;
+
+        return gap > (solid ? constants.maxGapSolid.getValue() : constants.maxGap.getValue());
+    }
+
+    //-----------//
+    // isStacked //
+    //-----------//
+    /**
+     * Report whether a glyph located out of the staff is made of pieces, one above the other.
+     * <p>
+     * Two fingering digits, like a "3" above a "1", look like a quarter rest.
+     * But a rest is in one piece, except perhaps for a cut left by the removal of a staff line, or on
+     * a worn page for a cut in the thin stroke of an eighth rest or shorter.
+     *
+     * @param glyph the underlying glyph
+     * @param shape the rest shape
+     * @param staff the closest staff
+     * @return true if so
+     */
+    private static boolean isStacked (Glyph glyph,
+                                      Shape shape,
+                                      Staff staff)
+    {
+        final Point2D center = glyph.getCentroidDouble();
+        final double top = staff.getFirstLine().yAt(center.getX());
+        final double bottom = staff.getLastLine().yAt(center.getX());
+        final Rectangle box = glyph.getBounds();
+
+        if ((center.getY() >= top) && (center.getY() <= bottom)) {
+            return false; // Within staff
+        }
+
+        final boolean onLine = (box.y <= bottom) && ((box.y + box.height) >= top);
+        final double gap = maxVerticalGap(glyph.getRunTable());
+
+        return isLargeGap(gap / staff.getSpecificInterline(), shape, onLine);
+    }
+
+    //----------------//
+    // maxVerticalGap //
+    //----------------//
+    /**
+     * Report the height of the largest blank band between two pieces of a glyph.
+     *
+     * @param table the glyph runs
+     * @return the number of consecutive rows with no ink, 0 if the glyph is in one piece
+     */
+    static int maxVerticalGap (RunTable table)
+    {
+        final ByteProcessor buffer = table.getBuffer();
+        int lastInk = -1;
+        int maxGap = 0;
+
+        for (int y = 0; y < buffer.getHeight(); y++) {
+            for (int x = 0; x < buffer.getWidth(); x++) {
+                if (buffer.get(x, y) == 0) {
+                    if (lastInk >= 0) {
+                        maxGap = Math.max(maxGap, y - lastInk - 1);
+                    }
+
+                    lastInk = y;
+
+                    break;
+                }
+            }
+        }
+
+        return maxGap;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -288,6 +385,14 @@ public class RestInter
         private final Scale.Fraction maxBeamGap = new Scale.Fraction(
                 0.15,
                 "Maximum vertical gap between a beam and a piece of it taken for a rest");
+
+        private final Constant.Ratio maxGap = new Constant.Ratio(
+                0.33,
+                "Maximum vertical gap within a rest out of the staff, in interlines");
+
+        private final Constant.Ratio maxGapSolid = new Constant.Ratio(
+                0.15,
+                "Maximum vertical gap within a quarter rest which crosses no staff line");
 
         private final Constant.Double suspiciousPitchPosition = new Constant.Double(
                 "PitchPosition",
