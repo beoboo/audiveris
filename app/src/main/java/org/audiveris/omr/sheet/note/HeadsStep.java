@@ -26,6 +26,7 @@ import org.audiveris.omr.image.DistanceTable;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.symbol.AccidentalChecker;
 import org.audiveris.omr.step.AbstractSystemStep;
 import org.audiveris.omr.step.StepException;
 
@@ -74,6 +75,9 @@ public class HeadsStep
 
         // Analyze seed-head data
         HeadSeedTally.analyze(sheet, context.tallies.values());
+
+        // Replace the heads found within the ink of an accidental
+        new AccidentalChecker(sheet).replaceFalseHeads();
     }
 
     //----------//

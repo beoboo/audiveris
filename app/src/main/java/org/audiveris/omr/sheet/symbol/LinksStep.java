@@ -125,6 +125,10 @@ public class LinksStep
         // below (ties, pitch-dependent chores) reads clef state -- see ResidualClefBuilder.
         new ResidualClefBuilder(sheet).process();
 
+        // Add the accidentals missed by the general symbol search, and correct the wrong ones,
+        // before the ties are checked
+        new AccidentalChecker(sheet).process();
+
         // Apply to both staves the octave shifts printed with "both hands"
         new BothHandsShifts(sheet).process();
 

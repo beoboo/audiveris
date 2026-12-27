@@ -4,7 +4,7 @@
   <movement-title>Invention 5</movement-title>
   <identification>
     <creator type="composer">Johann Sebastian Bach (1685-1750)</creator>
-    <creator type="composer">BWV776</creator>
+    <creator type="composer">BWV 776</creator>
     <rights>Public Domain</rights>
     <encoding>
       <software>Audiveris 5.12.0</software>
@@ -48,7 +48,7 @@
   </credit>
   <credit page="1">
     <credit-type>composer</credit-type>
-    <credit-words default-x="1113" default-y="1434" font-family="serif" font-size="10" font-weight="bold">BWV776</credit-words>
+    <credit-words default-x="1113" default-y="1434" font-family="serif" font-size="10" font-weight="bold">BWV 776</credit-words>
   </credit>
   <credit page="1">
     <credit-words default-x="89" default-y="541" font-family="serif" font-size="8" font-weight="bold">12</credit-words>
@@ -2993,11 +2993,13 @@
       <note default-x="308">
         <pitch>
           <step>D</step>
+          <alter>-1</alter>
           <octave>4</octave>
         </pitch>
         <duration>1</duration>
         <voice>5</voice>
         <type>16th</type>
+        <accidental>flat</accidental>
         <stem default-y="-33">down</stem>
         <staff>2</staff>
         <beam number="1">continue</beam>
@@ -3033,6 +3035,7 @@
       <note default-x="367">
         <pitch>
           <step>D</step>
+          <alter>-1</alter>
           <octave>4</octave>
         </pitch>
         <duration>1</duration>
@@ -3964,12 +3967,12 @@
       <note default-x="161">
         <pitch>
           <step>B</step>
-          <alter>-1</alter>
           <octave>2</octave>
         </pitch>
         <duration>1</duration>
         <voice>5</voice>
         <type>16th</type>
+        <accidental>natural</accidental>
         <stem default-y="11">up</stem>
         <staff>2</staff>
         <beam number="1">end</beam>
@@ -5323,11 +5326,13 @@
       <note default-x="264">
         <pitch>
           <step>D</step>
+          <alter>-1</alter>
           <octave>4</octave>
         </pitch>
         <duration>2</duration>
         <voice>5</voice>
         <type>eighth</type>
+        <accidental>flat</accidental>
         <stem default-y="-22">down</stem>
         <staff>2</staff>
         <beam number="1">begin</beam>
@@ -5360,6 +5365,7 @@
       <note default-x="324">
         <pitch>
           <step>D</step>
+          <alter>-1</alter>
           <octave>4</octave>
         </pitch>
         <duration>2</duration>

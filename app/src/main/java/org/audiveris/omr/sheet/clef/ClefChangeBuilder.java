@@ -36,10 +36,9 @@ import org.audiveris.omr.sheet.Scale.InterlineScale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.symbol.FontImages;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.ClefKind;
-import org.audiveris.omr.ui.symbol.MusicFamily;
-import org.audiveris.omr.ui.symbol.MusicFont;
 import org.audiveris.omr.util.HorizontalSide;
 
 import org.slf4j.Logger;
@@ -48,13 +47,7 @@ import org.slf4j.LoggerFactory;
 import ij.process.Blitter;
 import ij.process.ByteProcessor;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
 import java.awt.Rectangle;
-import java.awt.font.TextLayout;
-import java.awt.geom.AffineTransform;
-import java.awt.geom.Rectangle2D;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -86,12 +79,6 @@ public class ClefChangeBuilder
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(ClefChangeBuilder.class);
-
-    /** The fonts which provide the clef models. */
-    private static final MusicFamily[] FAMILIES = new MusicFamily[] {
-            MusicFamily.Bravura,
-            MusicFamily.Leland,
-            MusicFamily.FinaleJazz };
 
     //~ Enumerations -------------------------------------------------------------------------------
 
@@ -181,55 +168,10 @@ public class ClefChangeBuilder
         synchronized List<double[]> getImages ()
         {
             if (images == null) {
-                images = new ArrayList<>();
-
-                for (MusicFamily family : FAMILIES) {
-                    images.add(smooth(paint(family), cols, rows));
-                }
+                images = FontImages.getImages(shape, cols, rows);
             }
 
             return images;
-        }
-
-        /**
-         * Paint this clef with the provided font, to fill the reduced image.
-         *
-         * @param family the music family
-         * @return ink ratio for each cell of the reduced image
-         */
-        private double[] paint (MusicFamily family)
-        {
-            final TextLayout layout = MusicFont.getBaseFontBySize(family, 200).layoutShapeByCode(
-                    shape);
-            final java.awt.Shape outline = layout.getOutline(null);
-            final Rectangle2D box = outline.getBounds2D();
-            final int zoom = 8;
-            final int width = cols * zoom;
-            final int height = rows * zoom;
-            final BufferedImage img = new BufferedImage(
-                    width,
-                    height,
-                    BufferedImage.TYPE_BYTE_GRAY);
-            final Graphics2D g = img.createGraphics();
-            final AffineTransform at = AffineTransform.getScaleInstance(
-                    width / box.getWidth(),
-                    height / box.getHeight());
-            at.translate(-box.getX(), -box.getY());
-            g.setColor(Color.WHITE);
-            g.fill(at.createTransformedShape(outline));
-            g.dispose();
-
-            final double[] cells = new double[cols * rows];
-
-            for (int y = 0; y < height; y++) {
-                for (int x = 0; x < width; x++) {
-                    if (img.getRaster().getSample(x, y, 0) >= 128) {
-                        cells[((y / zoom) * cols) + (x / zoom)] += 1.0 / (zoom * zoom);
-                    }
-                }
-            }
-
-            return cells;
         }
     }
 
@@ -514,42 +456,6 @@ public class ClefChangeBuilder
 
     //~ Static Methods -----------------------------------------------------------------------------
 
-    //-----------//
-    // correlate //
-    //-----------//
-    /**
-     * Report the correlation between two images of the same size.
-     *
-     * @param one first image
-     * @param two second image
-     * @return the correlation, from -1 to 1
-     */
-    static double correlate (double[] one,
-                             double[] two)
-    {
-        double mean1 = 0;
-        double mean2 = 0;
-
-        for (int i = 0; i < one.length; i++) {
-            mean1 += one[i] / one.length;
-            mean2 += two[i] / one.length;
-        }
-
-        double s11 = 0;
-        double s22 = 0;
-        double s12 = 0;
-
-        for (int i = 0; i < one.length; i++) {
-            final double d1 = one[i] - mean1;
-            final double d2 = two[i] - mean2;
-            s11 += d1 * d1;
-            s22 += d2 * d2;
-            s12 += d1 * d2;
-        }
-
-        return ((s11 == 0) || (s22 == 0)) ? 0 : (s12 / Math.sqrt(s11 * s22));
-    }
-
     //----------//
     // evaluate //
     //----------//
@@ -599,54 +505,14 @@ public class ClefChangeBuilder
             }
         }
 
-        final double[] image = smooth(cells, cols, rows);
+        final double[] image = FontImages.smooth(cells, cols, rows);
         double best = -1;
 
         for (double[] reference : model.getImages()) {
-            best = Math.max(best, correlate(image, reference));
+            best = Math.max(best, FontImages.correlate(image, reference));
         }
 
         return best;
-    }
-
-    //--------//
-    // smooth //
-    //--------//
-    /**
-     * Blur the provided image, to allow for slight differences between engravings.
-     *
-     * @param cells the image, row after row
-     * @param cols  image width
-     * @param rows  image height
-     * @return the blurred image
-     */
-    private static double[] smooth (double[] cells,
-                                    int cols,
-                                    int rows)
-    {
-        final double[] kernel = { 0.054, 0.244, 0.404, 0.244, 0.054 }; // Gaussian, sigma = 1 cell
-        final double[] temp = new double[cells.length];
-        final double[] result = new double[cells.length];
-
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                for (int k = -2; k <= 2; k++) {
-                    final int col = Math.max(0, Math.min(cols - 1, c + k));
-                    temp[(r * cols) + c] += kernel[k + 2] * cells[(r * cols) + col];
-                }
-            }
-        }
-
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                for (int k = -2; k <= 2; k++) {
-                    final int row = Math.max(0, Math.min(rows - 1, r + k));
-                    result[(r * cols) + c] += kernel[k + 2] * temp[(row * cols) + c];
-                }
-            }
-        }
-
-        return result;
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------

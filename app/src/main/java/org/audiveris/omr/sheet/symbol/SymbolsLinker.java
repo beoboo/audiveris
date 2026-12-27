@@ -26,12 +26,15 @@ import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.TupletsBuilder;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
+import org.audiveris.omr.sig.inter.AlterInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
 import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.FermataInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.KeyAlterInter;
 import org.audiveris.omr.sig.inter.KeyInter;
 import org.audiveris.omr.sig.inter.NumberInter;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
@@ -40,6 +43,7 @@ import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.WedgeInter;
+import org.audiveris.omr.sig.relation.AlterHeadRelation;
 import org.audiveris.omr.sig.relation.ChordGraceRelation;
 import org.audiveris.omr.sig.relation.Link;
 import org.audiveris.omr.sig.relation.Relation;
@@ -51,6 +55,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -91,6 +96,27 @@ public class SymbolsLinker
     }
 
     //~ Methods ------------------------------------------------------------------------------------
+
+    //------------//
+    // linkAlters //
+    //------------//
+    /**
+     * Link the accidentals added by {@link AccidentalChecker#replaceFalseHeads()}, that is before
+     * the final heads were known.
+     * The accidentals found in SYMBOLS step are linked as soon as they are created.
+     */
+    private void linkAlters ()
+    {
+        final List<Inter> systemHeads = sig.inters(HeadInter.class);
+        Collections.sort(systemHeads, Inters.byAbscissa);
+
+        for (Inter inter : sig.inters(AlterInter.class)) {
+            if (!(inter instanceof KeyAlterInter) //
+                    && !sig.hasRelation(inter, AlterHeadRelation.class)) {
+                ((AlterInter) inter).setLinks(systemHeads);
+            }
+        }
+    }
 
     //----------------------//
     // linkAugmentationDots //
@@ -358,6 +384,7 @@ public class SymbolsLinker
      */
     public void process ()
     {
+        linkAlters();
         linkDynamics();
         linkTexts();
         linkPedals();
