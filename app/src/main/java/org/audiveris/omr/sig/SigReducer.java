@@ -736,6 +736,65 @@ public class SigReducer
         return modifs;
     }
 
+    //-------------------//
+    // checkCrowdedHeads //
+    //-------------------//
+    /**
+     * Remove the heads that are too close to another head on the same side of their stem.
+     * <p>
+     * On one side of a stem, there is at least one interline between two heads.
+     * When a note head touches a thick ledger or a fingering digit, a second head can be found
+     * just above or below the real one, on the pitch next to the next one, but the actual distance
+     * between them is much less than an interline.
+     *
+     * @return the count of modifications done
+     */
+    private int checkCrowdedHeads ()
+    {
+        logger.debug("S#{} checkCrowdedHeads", system.getId());
+
+        final double minDyRatio = constants.minHeadDyRatio.getValue();
+        final double maxDxRatio = constants.maxSameSideDxRatio.getValue();
+        int modifs = 0;
+
+        for (Inter inter : sig.inters(Shape.STEM)) {
+            final StemInter stem = (StemInter) inter;
+            final List<HeadInter> heads = new ArrayList<>(stem.getHeads());
+            Collections.sort(heads, Inters.byReverseGrade);
+
+            final List<HeadInter> kept = new ArrayList<>();
+
+            NextHead:
+            for (HeadInter head : heads) {
+                final Point center = head.getCenter();
+
+                if ((head.getStaff() != null) && !head.getShape().isPercussion()) {
+                    final int interline = head.getStaff().getSpecificInterline();
+
+                    for (HeadInter better : kept) {
+                        final Point other = better.getCenter();
+
+                        if ((Math.abs(center.x - other.x) < (maxDxRatio * interline)) //
+                                && (Math.abs(center.y - other.y) < (minDyRatio * interline))) {
+                            if (head.isVip() || stem.isVip()) {
+                                logger.info("VIP deleting {} too close to {}", head, better);
+                            }
+
+                            removeFalseHead(head);
+                            modifs++;
+
+                            continue NextHead;
+                        }
+                    }
+                }
+
+                kept.add(head);
+            }
+        }
+
+        return modifs;
+    }
+
     //--------------------//
     // checkDetachedHeads //
     //--------------------//
@@ -2846,6 +2905,7 @@ public class SigReducer
             deleted.addAll(contextualizeAndPurge());
 
             // Once the candidate heads are down to one per location
+            modifs += checkCrowdedHeads();
             modifs += checkDetachedHeads();
             deleted.addAll(contextualizeAndPurge());
 
@@ -2951,6 +3011,14 @@ public class SigReducer
         private final Constant.Ratio minBarlineHeadGrade = new Constant.Ratio(
                 0.3,
                 "Minimum grade of a void head to accept its stem on a barline");
+
+        private final Constant.Ratio minHeadDyRatio = new Constant.Ratio(
+                0.8,
+                "Minimum interline ratio between two heads on the same side of a stem");
+
+        private final Constant.Ratio maxSameSideDxRatio = new Constant.Ratio(
+                0.5,
+                "Maximum abscissa shift (interline ratio) between heads on the same stem side");
 
         private final Constant.Ratio maxDetachedHeadGrade = new Constant.Ratio(
                 0.7,
