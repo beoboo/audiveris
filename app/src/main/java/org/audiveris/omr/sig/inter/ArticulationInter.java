@@ -171,6 +171,10 @@ public class ArticulationInter
         final Point pt = getCenter();
         final List<Staff> stavesAround = system.getStavesAround(pt);
 
+        if (stavesAround.isEmpty()) {
+            return null; // The sign is located outside all staff areas
+        }
+
         // Adjustment for MARCATO/STACCATISSIMO (above): look for chord only *below* the sign
         // Adjustment for MARCATO_BELOW/STACCATISSIMO_BELOW: look for chord only *above* the sign
         final int minY;
