@@ -1803,6 +1803,50 @@ public class SigReducer
         }
     }
 
+    //----------------------//
+    // purgeStemsOnBarlines //
+    //----------------------//
+    /**
+     * Purge the stems that are nothing but a barline.
+     * <p>
+     * On either side of a barline, the white rectangle between two staff lines can be taken for a
+     * void head, with a very poor grade. A stem is then built on the barline itself, and the stem
+     * and its false heads support one another, so that they may win against the barline.
+     * <p>
+     * Such a stem goes from the first staff line to the last one, like the barline does, it has no
+     * beam, all its heads are void and none of them has a decent grade on its own.
+     */
+    private void purgeStemsOnBarlines ()
+    {
+        final int maxDy = scale.toPixels(constants.maxStemBarlineDy);
+        final double minGrade = constants.minBarlineHeadGrade.getValue();
+
+        for (Inter inter : sig.inters(BarlineInter.class)) {
+            final Line2D bar = ((BarlineInter) inter).getMedian();
+
+            for (Relation exc : sig.getExclusions(inter)) {
+                if (!(sig.getOppositeInter(inter, exc) instanceof StemInter stem)) {
+                    continue;
+                }
+
+                final Line2D median = stem.getMedian();
+
+                if ((Math.abs(median.getY1() - bar.getY1()) <= maxDy) //
+                        && (Math.abs(median.getY2() - bar.getY2()) <= maxDy) //
+                        && stem.getBeams().isEmpty() //
+                        && stem.getHeads().stream().allMatch(
+                                head -> (head.getShape() == Shape.NOTEHEAD_VOID)
+                                        && (head.getGrade() < minGrade))) {
+                    if (stem.isVip() || inter.isVip()) {
+                        logger.info("VIP deleting {} built on {}", stem, inter);
+                    }
+
+                    stem.remove();
+                }
+            }
+        }
+    }
+
     //------------------//
     // getHeadersInters //
     //------------------//
@@ -2613,6 +2657,7 @@ public class SigReducer
 
             ///analyzeHeadStems(); // Check there is at most one stem on each side of any head
             rescueWholeNotes(); // Before the weak heads get purged
+            purgeStemsOnBarlines(); // Before their false heads support them
             analyzeChords(); // Heads & beams compatibility
         }
     }
@@ -2692,6 +2737,14 @@ public class SigReducer
         private final Scale.Fraction maxTupletSlurWidth = new Scale.Fraction(
                 3,
                 "Maximum width for slur around tuplet");
+
+        private final Scale.Fraction maxStemBarlineDy = new Scale.Fraction(
+                0.2,
+                "Maximum vertical distance between the ends of a barline and of a stem built on it");
+
+        private final Constant.Ratio minBarlineHeadGrade = new Constant.Ratio(
+                0.3,
+                "Minimum grade of a void head to accept its stem on a barline");
 
         private final Constant.Double maxOuterHookGap = new Constant.Double(
                 "interlines",
