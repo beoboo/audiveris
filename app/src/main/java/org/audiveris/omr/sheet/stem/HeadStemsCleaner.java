@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.stem;
 
+import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sig.SIGraph;
@@ -29,7 +30,9 @@ import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
+import org.audiveris.omr.util.HorizontalSide;
 import static org.audiveris.omr.util.HorizontalSide.LEFT;
+import static org.audiveris.omr.util.HorizontalSide.RIGHT;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -117,8 +120,13 @@ public class HeadStemsCleaner
         if (rels.size() == 2) {
             // If not canonical, try to discard one of the stem links
             if (!isCanonicalShare()) {
-                // Discard the relation with smallest contribution
-                HeadStemRelation discarded = discardWorstContribution(rels);
+                // Discard the stem on the unnatural side when both are tied,
+                // otherwise discard the relation with smallest contribution
+                HeadStemRelation discarded = discardUnnaturalTie();
+
+                if (discarded == null) {
+                    discarded = discardWorstContribution(rels);
+                }
 
                 if (discarded != null) {
                     sig.removeEdge(discarded);
@@ -205,6 +213,51 @@ public class HeadStemsCleaner
         return worstRel;
     }
 
+    //---------------------//
+    // discardUnnaturalTie //
+    //---------------------//
+    /**
+     * When two stems have nearly the same contribution, discard the one which is not on the
+     * natural side of the head, that is a stem going up on the left side of the head or a stem
+     * going down on its right side.
+     *
+     * <p>
+     * This applies to two clear stems only. A poor stem can be a piece of an accidental or of a
+     * chord, in which case the natural side means nothing.
+     *
+     * @return the link to discard, or null if a stem is poor, if there is no tie or if the sides
+     *         cannot decide
+     */
+    private HeadStemRelation discardUnnaturalTie ()
+    {
+        final HeadStemRelation r1 = rels.get(0);
+        final HeadStemRelation r2 = rels.get(1);
+
+        if (!isClearStem(getStemGrade(r1)) || !isClearStem(getStemGrade(r2))) {
+            return null;
+        }
+
+        if (!isTie(getContribution(r1), getContribution(r2))) {
+            return null;
+        }
+
+        final double yHead = head.getCenter2D().getY();
+        final boolean n1 = isNaturalSide(r1.getHeadSide(), yHead, getStemMiddle(r1));
+        final boolean n2 = isNaturalSide(r2.getHeadSide(), yHead, getStemMiddle(r2));
+
+        if (n1 == n2) {
+            return null;
+        }
+
+        final HeadStemRelation discarded = n1 ? r2 : r1;
+
+        if (head.isVip()) {
+            logger.info("VIP {} discarding unnatural {}", head, sig.getEdgeTarget(discarded));
+        }
+
+        return discarded;
+    }
+
     //--------------------------//
     // discardWorstContribution //
     //--------------------------//
@@ -214,9 +267,7 @@ public class HeadStemsCleaner
         HeadStemRelation worstRel = null;
 
         for (HeadStemRelation rel : relations) {
-            final StemInter stem = (StemInter) sig.getEdgeTarget(rel);
-            final double ratio = rel.getTargetRatio();
-            final double contrib = stem.getGrade() * (ratio - 1);
+            final double contrib = getContribution(rel);
 
             if (worstContrib > contrib) {
                 worstContrib = contrib;
@@ -225,6 +276,30 @@ public class HeadStemsCleaner
         }
 
         return worstRel;
+    }
+
+    //-----------------//
+    // getContribution //
+    //-----------------//
+    private double getContribution (HeadStemRelation rel)
+    {
+        return getStemGrade(rel) * (rel.getTargetRatio() - 1);
+    }
+
+    //--------------//
+    // getStemGrade //
+    //--------------//
+    private double getStemGrade (HeadStemRelation rel)
+    {
+        return sig.getEdgeTarget(rel).getGrade();
+    }
+
+    //---------------//
+    // getStemMiddle //
+    //---------------//
+    private double getStemMiddle (HeadStemRelation rel)
+    {
+        return sig.getEdgeTarget(rel).getCenter2D().getY();
     }
 
     //------------------//
@@ -305,6 +380,57 @@ public class HeadStemsCleaner
         return discarded;
     }
 
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //-------------//
+    // isClearStem //
+    //-------------//
+    /**
+     * Tell whether a stem is clear enough to take part in a tie.
+     *
+     * @param grade the stem intrinsic grade
+     * @return true if clear
+     */
+    static boolean isClearStem (double grade)
+    {
+        return grade >= constants.minTieStemGrade.getValue();
+    }
+
+    //---------------//
+    // isNaturalSide //
+    //---------------//
+    /**
+     * Tell whether a stem is on the natural side of its head: a stem going up is on the right
+     * side of the head and a stem going down is on its left side.
+     *
+     * @param headSide the side of the head where the stem is
+     * @param yHead    ordinate of the head center
+     * @param yStem    ordinate of the stem middle
+     * @return true if natural
+     */
+    static boolean isNaturalSide (HorizontalSide headSide,
+                                  double yHead,
+                                  double yStem)
+    {
+        return (headSide == RIGHT) ? (yStem < yHead) : (yStem > yHead);
+    }
+
+    //-------//
+    // isTie //
+    //-------//
+    /**
+     * Tell whether two contributions are too close to decide between two stems.
+     *
+     * @param c1 a contribution
+     * @param c2 another contribution
+     * @return true if tied
+     */
+    static boolean isTie (double c1,
+                          double c2)
+    {
+        return Math.abs(c1 - c2) <= (constants.maxTieGap.getValue() * Math.max(c1, c2));
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -316,5 +442,13 @@ public class HeadStemsCleaner
         private final Scale.Fraction yGapTiny = new Scale.Fraction(
                 0.2, // 0.1,
                 "Maximum vertical tiny gap between stem & head");
+
+        private final Constant.Ratio minTieStemGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade for each of two tied stems");
+
+        private final Constant.Ratio maxTieGap = new Constant.Ratio(
+                0.03,
+                "Maximum relative gap between the contributions of two tied stems");
     }
 }
