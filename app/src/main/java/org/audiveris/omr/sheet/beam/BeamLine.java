@@ -93,6 +93,47 @@ public class BeamLine
         this.vip = vip;
     }
 
+    //---------//
+    // shifted //
+    //---------//
+    /**
+     * Report a line parallel to this one, with one item over the whole range of its items.
+     * <p>
+     * This is meant for the split of stuck beams: since they form a single glyph, any gap between
+     * items is just an artifact, typically due to a stem crossing the beams.
+     *
+     * @param dy        vertical shift
+     * @param newHeight height for the new line
+     * @return the shifted line
+     */
+    BeamLine shifted (double dy,
+                      double newHeight)
+    {
+        final BeamLine line = new BeamLine(shifted(median, dy), newHeight);
+        line.setVip(vip);
+
+        if (!items.isEmpty()) {
+            final Line2D first = items.get(0).median;
+            final Line2D last = items.get(items.size() - 1).median;
+            line.items.add(
+                    new BeamItem(
+                            shifted(new Line2D.Double(first.getP1(), last.getP2()), dy),
+                            newHeight));
+        }
+
+        return line;
+    }
+
+    private static Line2D shifted (Line2D line,
+                                   double dy)
+    {
+        return new Line2D.Double(
+                line.getX1(),
+                line.getY1() + dy,
+                line.getX2(),
+                line.getY2() + dy);
+    }
+
     //----------//
     // toString //
     //----------//

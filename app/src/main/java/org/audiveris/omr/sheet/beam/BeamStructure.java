@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.DoubleSupplier;
 
 /**
  * Class <code>BeamStructure</code> handles one or several {@link BeamLine} instances,
@@ -599,6 +600,20 @@ public class BeamStructure
         return glyphSections;
     }
 
+    //-----------//
+    // getJitter //
+    //-----------//
+    /**
+     * Report the mean jitter of top and bottom borders.
+     *
+     * @param beamLine the (single) structure line
+     * @return the mean jitter ratio
+     */
+    private double getJitter (BeamLine beamLine)
+    {
+        return (computeJitter(beamLine, TOP) + computeJitter(beamLine, BOTTOM)) / 2;
+    }
+
     //----------//
     // getLines //
     //----------//
@@ -671,6 +686,33 @@ public class BeamStructure
     public boolean isVip ()
     {
         return vip;
+    }
+
+    //--------------//
+    // isWideEnough //
+    //--------------//
+    /**
+     * Report whether the width of a thick glyph is OK for two stuck beams.
+     * <p>
+     * A black head is about as high as two beams, but it is narrower.
+     * Two heads side by side, or a head and its accidental, can be as wide as two short beams,
+     * but their borders are not straight.
+     *
+     * @param width  glyph width
+     * @param params item parameters
+     * @param jitter provides the mean border jitter, needed for a rather short width only
+     * @return true if OK
+     */
+    static boolean isWideEnough (double width,
+                                 ItemParameters params,
+                                 DoubleSupplier jitter)
+    {
+        if (width < params.minStuckWidth) {
+            return false;
+        }
+
+        return (width >= params.minWideStuckWidth) //
+                || (jitter.getAsDouble() <= constants.maxStuckJitter.getValue());
     }
 
     //------------//
@@ -824,10 +866,11 @@ public class BeamStructure
         }
 
         // Create the middle lines with proper vertical gap
-        BeamLine line = lines.get(0);
-        double gutter = line.height - (2 * params.typicalHeight);
+        final BeamLine line = lines.get(0);
+        // Stuck beams are often a bit thinner than twice the typical height, without any gutter
+        double gutter = Math.max(0, line.height - (2 * params.typicalHeight));
 
-        if (gutter < 0) {
+        if (line.height < (constants.minStuckRatio.getValue() * params.typicalHeight)) {
             if (glyph.isVip()) {
                 logger.info("VIP glyph#{} not enough room for 2 beams", glyph.getId());
             }
@@ -835,8 +878,15 @@ public class BeamStructure
             return;
         }
 
+        if (!isWideEnough(getWidth(), params, () -> getJitter(line))) {
+            if (glyph.isVip()) {
+                logger.info("VIP glyph#{} looks like heads rather than 2 beams", glyph.getId());
+            }
+
+            return;
+        }
+
         double newHeight = (line.height - gutter) / 2;
-        final Line2D median = line.median;
 
         if (logger.isDebugEnabled()) {
             logger.debug(
@@ -850,19 +900,9 @@ public class BeamStructure
 
         // Insert new lines
         double dy = (newHeight + gutter) / 2;
-        Line2D topMedian = new Line2D.Double(
-                median.getX1(),
-                median.getY1() - dy,
-                median.getX2(),
-                median.getY2() - dy);
-        Line2D botMedian = new Line2D.Double(
-                median.getX1(),
-                median.getY1() + dy,
-                median.getX2(),
-                median.getY2() + dy);
         lines.clear();
-        lines.add(new BeamLine(topMedian, newHeight));
-        lines.add(new BeamLine(botMedian, newHeight));
+        lines.add(line.shifted(-dy, newHeight));
+        lines.add(line.shifted(dy, newHeight));
         logger.debug("Adjusted {}", this);
     }
 
@@ -898,6 +938,14 @@ public class BeamStructure
         private final Constant.Ratio maxBorderJitter = new Constant.Ratio(
                 0.8,
                 "Maximum border vertical jitter, specified as ratio of typical beam height");
+
+        private final Constant.Ratio minStuckRatio = new Constant.Ratio(
+                1.75,
+                "Minimum height for two stuck beams, specified as ratio of typical beam height");
+
+        private final Constant.Ratio maxStuckJitter = new Constant.Ratio(
+                0.02,
+                "Maximum border jitter for two short stuck beams, specified as ratio of width");
 
         private final Constant.Boolean allowBorderCreation = new Constant.Boolean(
                 false,

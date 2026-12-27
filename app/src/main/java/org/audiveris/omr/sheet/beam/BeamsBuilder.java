@@ -1669,6 +1669,14 @@ public class BeamsBuilder
                 2.0,
                 "Maximum width for a hook");
 
+        private final Scale.Fraction minStuckWidth = new Scale.Fraction(
+                2.0,
+                "Minimum width for two stuck beams");
+
+        private final Scale.Fraction minWideStuckWidth = new Scale.Fraction(
+                4.5,
+                "Minimum width for two stuck beams, whatever the jitter of their borders");
+
         private final Constant.Ratio minHeightRatioLow = new Constant.Ratio(
                 0.7,
                 "Low minimum height for a beam or hook, specified as ratio of typical beam");
@@ -2139,6 +2147,10 @@ public class BeamsBuilder
 
         final double maxHookWidth;
 
+        final double minStuckWidth;
+
+        final double minWideStuckWidth;
+
         final double minHeightLow;
 
         final double typicalHeight;
@@ -2169,6 +2181,8 @@ public class BeamsBuilder
             minHookWidthLow = scale.toPixelsDouble(constants.minHookWidthLow);
             minHookWidthHigh = scale.toPixelsDouble(constants.minHookWidthHigh);
             maxHookWidth = scale.toPixelsDouble(constants.maxHookWidth);
+            minStuckWidth = scale.toPixelsDouble(constants.minStuckWidth);
+            minWideStuckWidth = scale.toPixelsDouble(constants.minWideStuckWidth);
 
             typicalHeight = height;
             minHeightLow = typicalHeight * constants.minHeightRatioLow.getValue();
