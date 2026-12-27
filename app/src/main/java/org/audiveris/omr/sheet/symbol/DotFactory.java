@@ -43,6 +43,7 @@ import org.audiveris.omr.sig.inter.AugmentationDotInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.InterEnsemble;
 import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.sig.inter.RepeatDotInter;
@@ -344,6 +345,13 @@ public class DotFactory
 
                         for (Inter inter : sig.vertexSet()) {
                             if ((inter == dot) || inter.isImplicit()) {
+                                continue;
+                            }
+
+                            // An ensemble has no ink of its own: the box of a chord, from its
+                            // beam to its head, often covers the dots printed just before it.
+                            // Its members are checked one by one.
+                            if (inter instanceof InterEnsemble) {
                                 continue;
                             }
 
