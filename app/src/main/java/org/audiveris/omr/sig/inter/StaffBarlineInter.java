@@ -132,6 +132,9 @@ public final class StaffBarlineInter
 
     private Style style;
 
+    /** Last known bounds, still needed to locate measures once all barlines are removed. */
+    private Rectangle lastBounds;
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -490,6 +493,8 @@ public final class StaffBarlineInter
         } else if (bounds != null) {
             //TODO: refine if shape is known
             return bounds.x;
+        } else if (lastBounds != null) {
+            return lastBounds.x;
         }
 
         throw new IllegalStateException("No abscissa computable for " + this);
@@ -696,6 +701,8 @@ public final class StaffBarlineInter
         } else if (bounds != null) {
             //TODO: refine if shape is known
             return (bounds.x + bounds.width) - 1;
+        } else if (lastBounds != null) {
+            return (lastBounds.x + lastBounds.width) - 1;
         }
 
         throw new IllegalStateException("No abscissa computable for " + this);
@@ -880,6 +887,12 @@ public final class StaffBarlineInter
     {
         bounds = null;
         style = null;
+
+        final List<Inter> members = getMembers();
+
+        if (!members.isEmpty()) {
+            lastBounds = Entities.getBounds(members);
+        }
 
         // Recompute ensemble grade
         setGrade(EnsembleHelper.computeMeanContextualGrade(this));
