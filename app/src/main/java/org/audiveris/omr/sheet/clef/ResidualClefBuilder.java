@@ -388,7 +388,10 @@ public class ResidualClefBuilder
                 }
             }
 
-            if (clefEval == null) {
+            if ((clefEval == null) || !ClefChecker.isClefLike(
+                    compound,
+                    clefEval.shape,
+                    bestStaff.getSpecificInterline())) {
                 continue;
             }
 

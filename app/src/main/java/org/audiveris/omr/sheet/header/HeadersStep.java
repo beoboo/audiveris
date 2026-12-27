@@ -21,13 +21,13 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.header;
 
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.clef.ClefBuilder;
 import org.audiveris.omr.sheet.clef.ClefChangeBuilder;
 import org.audiveris.omr.sig.inter.ClefInter;
-import org.audiveris.omr.sig.inter.ClefKind;
 import org.audiveris.omr.step.AbstractSystemStep;
 import org.audiveris.omr.step.StepException;
 
@@ -69,7 +69,7 @@ public class HeadersStep
     //----------//
     /**
      * Give a header clef to a staff that got none because its clef read too weakly, when the
-     * same staff shows a clear clef of that kind on other systems of the sheet.
+     * same staff shows clearly this clef on other systems of the sheet.
      * <p>
      * A staff is matched by its rank among the staves of systems with as many staves.
      * <p>
@@ -80,8 +80,8 @@ public class HeadersStep
                              Void context)
         throws StepException
     {
-        // Kinds of the clefs read, per count of staves in system, then per staff rank
-        final Map<Integer, Map<Integer, Set<ClefKind>>> kinds = new HashMap<>();
+        // Shapes of the clefs read, per count of staves in system, then per staff rank
+        final Map<Integer, Map<Integer, Set<Shape>>> shapes = new HashMap<>();
 
         for (SystemInfo system : sheet.getSystems()) {
             final List<Staff> staves = system.getStaves();
@@ -90,9 +90,9 @@ public class HeadersStep
                 final StaffHeader header = staves.get(i).getHeader();
 
                 if ((header != null) && (header.clef != null)) {
-                    kinds.computeIfAbsent(staves.size(), k -> new HashMap<>()).computeIfAbsent(
+                    shapes.computeIfAbsent(staves.size(), k -> new HashMap<>()).computeIfAbsent(
                             i,
-                            k -> EnumSet.noneOf(ClefKind.class)).add(header.clef.getKind());
+                            k -> EnumSet.noneOf(Shape.class)).add(header.clef.getShape());
                 }
             }
         }
@@ -109,7 +109,7 @@ public class HeadersStep
                     continue;
                 }
 
-                final Set<ClefKind> known = kinds.getOrDefault(staves.size(), Map.of()).get(i);
+                final Set<Shape> known = shapes.getOrDefault(staves.size(), Map.of()).get(i);
 
                 if (known != null) {
                     final ClefBuilder builder = new ClefBuilder(staff);

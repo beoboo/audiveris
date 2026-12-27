@@ -32,6 +32,7 @@ import org.audiveris.omr.sheet.ProcessingSwitches;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.clef.ClefChecker;
 import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.time.BasicTimeColumn;
 import org.audiveris.omr.sheet.time.TimeColumn;
@@ -313,7 +314,9 @@ public class InterFactory
             case F_CLEF_8VB:
             case C_CLEF:
             case PERCUSSION_CLEF:
-                return ClefInter.createValid(glyph, shape, grade, closestStaff); // Staff is OK
+                return ClefChecker.isClefLike(glyph, shape, closestStaff.getSpecificInterline()) //
+                        ? ClefInter.createValid(glyph, shape, grade, closestStaff) // Staff is OK
+                        : null;
 
             // Key signatures
             case KEY_FLAT_7:

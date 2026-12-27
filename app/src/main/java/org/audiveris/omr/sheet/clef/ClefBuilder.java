@@ -229,7 +229,7 @@ public class ClefBuilder
     // findWeakClef //
     //--------------//
     /**
-     * Retrieve a header clef too weak to be registered on its own, when its kind is one
+     * Retrieve a header clef too weak to be registered on its own, when it is one that
      * this staff shows clearly on other systems of the sheet.
      * <p>
      * A real clef can grade low: a treble clef with its octave mark next to a part name, for
@@ -237,10 +237,10 @@ public class ClefBuilder
      * Only the best candidate is considered, so that a clef change is not forced back to the
      * clef of the other systems.
      *
-     * @param kinds the clef kinds clearly read for this staff on other systems
+     * @param shapes the clef shapes clearly read for this staff on other systems
      * @return the clef registered, or null
      */
-    public ClefInter findWeakClef (Set<ClefKind> kinds)
+    public ClefInter findWeakClef (Set<Shape> shapes)
     {
         outerRect = getOuterRect();
         innerRect = getInnerRect(outerRect);
@@ -259,7 +259,7 @@ public class ClefBuilder
             }
         }
 
-        if ((best == null) || !kinds.contains(best.getKind())) {
+        if ((best == null) || !shapes.contains(best.getShape())) {
             return null;
         }
 
@@ -652,7 +652,11 @@ public class ClefBuilder
                     ClefKind kind = ClefInter.kindOf(glyph.getCenter2D(), shape, staff);
                     ClefInter bestInter = bestMap.get(kind);
 
-                    if ((bestInter == null) || (bestInter.getGrade() < grade)) {
+                    if (((bestInter == null) || (bestInter.getGrade() < grade)) //
+                            && ClefChecker.isClefLike(
+                                    glyph,
+                                    shape,
+                                    staff.getSpecificInterline())) {
                         bestMap.put(kind, ClefInter.createValid(glyph, shape, grade, staff));
                     }
                 }
