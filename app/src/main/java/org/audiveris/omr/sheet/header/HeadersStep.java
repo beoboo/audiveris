@@ -25,6 +25,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.clef.ClefBuilder;
+import org.audiveris.omr.sheet.clef.ClefChangeBuilder;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.ClefKind;
 import org.audiveris.omr.step.AbstractSystemStep;
@@ -71,6 +72,8 @@ public class HeadersStep
      * same staff shows a clear clef of that kind on other systems of the sheet.
      * <p>
      * A staff is matched by its rank among the staves of systems with as many staves.
+     * <p>
+     * Then, look for clef changes past the headers.
      */
     @Override
     protected void doEpilog (Sheet sheet,
@@ -124,6 +127,9 @@ public class HeadersStep
                 }
             }
         }
+
+        // Now that headers are known, look for the clef changes that come after them
+        new ClefChangeBuilder(sheet).process();
     }
 
     //----------//

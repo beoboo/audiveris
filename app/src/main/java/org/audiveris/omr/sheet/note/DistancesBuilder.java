@@ -40,6 +40,8 @@ import org.audiveris.omr.sheet.ui.ScrollImageView;
 import org.audiveris.omr.sheet.ui.SheetTab;
 import org.audiveris.omr.sheet.ui.TemplateBoard;
 import org.audiveris.omr.sheet.ui.TemplateView;
+import org.audiveris.omr.sig.inter.ClefInter;
+import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LedgerInter;
 import org.audiveris.omr.ui.BoardsPane;
 import org.audiveris.omr.ui.selection.AnchoredTemplateEvent;
@@ -107,7 +109,11 @@ public class DistancesBuilder
         final BufferedImage image = rawBuf.getBufferedImage();
 
         // "Erase" staff lines, ledgers, stems with background value in image
-        paintLines(new ImagePainter(image)); // This modifies (shared) buffer
+        final ImagePainter imagePainter = new ImagePainter(image);
+        paintLines(imagePainter); // This modifies (shared) buffer
+
+        // Erase clef changes, so that no head can be found there
+        eraseClefs(imagePainter);
 
         // Table of distances to relevant foreground.
         final ByteProcessor buffer = new ByteProcessor(image);
@@ -133,6 +139,26 @@ public class DistancesBuilder
         }
 
         return table;
+    }
+
+    //------------//
+    // eraseClefs //
+    //------------//
+    /**
+     * Erase the ink of the clef changes, that is the clefs found past the staff headers.
+     *
+     * @param painter the painter on image
+     */
+    private void eraseClefs (Painter painter)
+    {
+        for (SystemInfo system : sheet.getSystems()) {
+            for (Inter clef : system.getSig().inters(ClefInter.class)) {
+                if ((clef.getGlyph() != null) //
+                        && (clef.getCenter().x > clef.getStaff().getHeaderStop())) {
+                    painter.paintGlyph(clef.getGlyph());
+                }
+            }
+        }
     }
 
     //------------//

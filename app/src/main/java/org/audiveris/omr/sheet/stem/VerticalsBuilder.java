@@ -41,6 +41,7 @@ import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.ui.SheetAssembly;
 import org.audiveris.omr.sheet.ui.SheetTab;
 import org.audiveris.omr.sig.GradeImpacts;
+import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.step.StepException;
 import org.audiveris.omr.ui.selection.EntityService;
 
@@ -48,7 +49,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.geom.Point2D;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -143,6 +146,9 @@ public class VerticalsBuilder
     {
         final GlyphIndex glyphIndex = sheet.getGlyphIndex();
         final double minThreshold = stemChecker.getMinThreshold();
+        final List<Rectangle> clefBoxes = new ArrayList<>();
+        system.getSig().inters(ClefInter.class).forEach(clef -> clefBoxes.add(clef.getBounds()));
+
         int seedNb = 0;
         logger.debug("S#{} searching verticals on {} sticks", system.getId(), sticks.size());
 
@@ -152,10 +158,15 @@ public class VerticalsBuilder
             }
 
             // Check seed is not in a tablature or a header
-            Point2D center = stick.getCenter2D();
+            final Point2D center = stick.getCenter2D();
             Staff staff = system.getClosestStaff(center);
 
             if ((staff == null) || staff.isTablature() || (center.getX() < staff.getHeaderStop())) {
+                continue;
+            }
+
+            // Check seed is not a piece of a clef change
+            if (clefBoxes.stream().anyMatch(box -> box.contains(center))) {
                 continue;
             }
 
