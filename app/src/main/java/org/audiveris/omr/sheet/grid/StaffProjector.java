@@ -381,6 +381,44 @@ public class StaffProjector
         return cumul;
     }
 
+    //--------------------------//
+    // computeLeaningProjection //
+    //--------------------------//
+    /**
+     * Compute the projection of staff pixels along a slant, around the provided range.
+     *
+     * @param rawStart raw starting abscissa of peak
+     * @param rawStop  raw stopping abscissa of peak
+     * @param lean     abscissa shift from top to bottom of staff
+     * @return the projection, limited to the vicinity of the range
+     */
+    private Projection computeLeaningProjection (int rawStart,
+                                                 int rawStop,
+                                                 int lean)
+    {
+        final int margin = params.barRefineDx + params.chunkWidth + 2;
+        final int xMin = sheet.xClamp(rawStart - margin);
+        final int xMax = sheet.xClamp(rawStop + margin);
+        final Projection proj = new Projection.Short(xMin, xMax);
+
+        for (int x = xMin; x <= xMax; x++) {
+            final int yMin = sheet.yClamp(staff.getFirstLine().yAt(x));
+            final int yMax = sheet.yClamp(staff.getLastLine().yAt(x) - 1);
+            final double slant = (double) lean / Math.max(1, yMax - yMin);
+            final double yMid = (yMin + yMax) / 2.0;
+
+            for (int y = yMin; y <= yMax; y++) {
+                final int xSlant = sheet.xClamp((int) Math.rint(x + (slant * (y - yMid))));
+
+                if (pixelFilter.get(xSlant, y) == 0) {
+                    proj.increment(x);
+                }
+            }
+        }
+
+        return proj;
+    }
+
     //-----------------------//
     // computeLineThresholds //
     //-----------------------//
@@ -573,11 +611,89 @@ public class StaffProjector
         return brace;
     }
 
+    //-------------------//
+    // createLeaningPeak //
+    //-------------------//
+    /**
+     * (Try to) create a peak for a bar line that is not exactly vertical.
+     * <p>
+     * When a bar line leans by a few pixels only, each of its sides is spread over several columns
+     * of the vertical projection, so that no derivative is steep enough.
+     * Here, the pixels are projected along the slant for which the sides are the steepest ones.
+     * The peak is accepted only if it is good in all respects, notably with nothing on its sides,
+     * so that it cannot be a stem with a head or a beam.
+     *
+     * @param rawStart          raw starting abscissa of peak
+     * @param rawStop           raw stopping abscissa of peak
+     * @param minDerivativeUp   threshold for up-going derivative
+     * @param minDerivativeDown threshold for down-going derivative (absolute)
+     * @return the created peak instance or null if there is no peak or no significant slant
+     */
+    private StaffPeak createLeaningPeak (final int rawStart,
+                                         final int rawStop,
+                                         final int minDerivativeUp,
+                                         final int minDerivativeDown)
+    {
+        if ((rawStop - rawStart + 1) > params.maxBarWidth) {
+            return null;
+        }
+
+        final int straightSteepness = getSteepness(projection, rawStart, rawStop);
+        Projection bestProjection = null;
+        int bestSteepness = 0;
+        int bestLean = 0;
+
+        for (int absLean = params.minBarLean; absLean <= params.maxBarLean; absLean++) {
+            for (int lean : new int[] { -absLean, absLean }) {
+                final Projection proj = computeLeaningProjection(rawStart, rawStop, lean);
+                final int steepness = getSteepness(proj, rawStart, rawStop);
+
+                if (steepness > bestSteepness) {
+                    bestProjection = proj;
+                    bestSteepness = steepness;
+                    bestLean = lean;
+                }
+            }
+        }
+
+        if ((bestProjection == null) || (bestSteepness < (constants.minLeanSteepnessRatio.getValue()
+                * straightSteepness))) {
+            return null;
+        }
+
+        final StaffPeak peak = createPeak(
+                bestProjection,
+                bestLean,
+                rawStart,
+                rawStop,
+                false,
+                minDerivativeUp,
+                minDerivativeDown,
+                0);
+
+        if (peak == null) {
+            return null;
+        }
+
+        // Many stems lean as well, hence be more demanding than for a vertical bar line
+        final GradeImpacts impacts = peak.getImpacts();
+
+        for (int i = 0; i < impacts.getImpactCount(); i++) {
+            if (impacts.getImpact(i) < constants.minLeanImpact.getValue()) {
+                return null;
+            }
+        }
+
+        return peak;
+    }
+
     //------------//
     // createPeak //
     //------------//
     /**
      * (Try to) create a relevant peak at provided location.
+     * <p>
+     * If there is no good peak in the vertical projection, look for a leaning bar line.
      *
      * @param rawStart          raw starting abscissa of peak
      * @param rawStop           raw stopping abscissa of peak
@@ -594,6 +710,60 @@ public class StaffProjector
                                   final int minDerivativeDown,
                                   final int addedChunk)
     {
+        final StaffPeak peak = createPeak(
+                projection,
+                0,
+                rawStart,
+                rawStop,
+                halfMode,
+                minDerivativeUp,
+                minDerivativeDown,
+                addedChunk);
+
+        if (halfMode || (addedChunk != 0) || staff.isOneLineStaff()) {
+            return peak;
+        }
+
+        final double grade = (peak != null) ? peak.getImpacts().getGrade() : 0;
+
+        if (grade >= Grades.minContextualGrade) {
+            return peak;
+        }
+
+        final StaffPeak leaning = createLeaningPeak(
+                rawStart,
+                rawStop,
+                minDerivativeUp,
+                minDerivativeDown);
+
+        return ((leaning != null) && (leaning.getImpacts().getGrade() > grade)) ? leaning : peak;
+    }
+
+    //------------//
+    // createPeak //
+    //------------//
+    /**
+     * (Try to) create a relevant peak at provided location, using the provided projection.
+     *
+     * @param proj              the projection to use
+     * @param lean              abscissa shift from top to bottom of staff, 0 if vertical
+     * @param rawStart          raw starting abscissa of peak
+     * @param rawStop           raw stopping abscissa of peak
+     * @param halfMode          true when dealing with initial peak of a OneLineStaff
+     * @param minDerivativeUp   threshold for up-going derivative
+     * @param minDerivativeDown threshold for down-going derivative (absolute)
+     * @param addedChunk        additional chunk brought by presence of multiple-rest 'beam'
+     * @return the created peak instance or null if failed
+     */
+    private StaffPeak createPeak (final Projection proj,
+                                  final int lean,
+                                  final int rawStart,
+                                  final int rawStop,
+                                  final boolean halfMode,
+                                  final int minDerivativeUp,
+                                  final int minDerivativeDown,
+                                  final int addedChunk)
+    {
         final int minValue = halfMode ? params.barThreshold / 2 : params.barThreshold;
         final int totalHeight = staff.getSpecificInterline() * (staff.isOneLineStaff() ? 4
                 : staff.getLineCount() - 1);
@@ -601,6 +771,7 @@ public class StaffProjector
 
         // Compute precise start & stop abscissae
         PeakSide newStart = refinePeakSide(
+                proj,
                 rawStart,
                 rawStop,
                 -1,
@@ -614,6 +785,7 @@ public class StaffProjector
 
         final int start = newStart.abscissa;
         PeakSide newStop = refinePeakSide(
+                proj,
                 rawStart,
                 rawStop,
                 +1,
@@ -636,7 +808,7 @@ public class StaffProjector
         int value = 0;
 
         for (int x = start; x <= stop; x++) {
-            value = Math.max(value, projection.getValue(x));
+            value = Math.max(value, proj.getValue(x));
         }
 
         // Compute largest white gap
@@ -663,8 +835,11 @@ public class StaffProjector
             yBottom -= (yBottom - yMid) / 2;
         }
 
-        GeoPath leftLine = new GeoPath(new Line2D.Double(start - dx, yTop, start - dx, yBottom));
-        GeoPath rightLine = new GeoPath(new Line2D.Double(stop + dx, yTop, stop + dx, yBottom));
+        final double half = lean / 2.0;
+        GeoPath leftLine = new GeoPath(
+                new Line2D.Double(start - dx - half, yTop, (start - dx) + half, yBottom));
+        GeoPath rightLine = new GeoPath(
+                new Line2D.Double((stop + dx) - half, yTop, stop + dx + half, yBottom));
         final CoreData data = AreaUtil.verticalCore(pixelFilter, leftLine, rightLine);
 
         if (data.gap > params.gapThreshold) {
@@ -1043,11 +1218,13 @@ public class StaffProjector
     /**
      * Report the minimum chunk cumulated pixels next to the provided abscissa.
      *
-     * @param x0  provided abscissa (peak precise start or stop abscissa)
-     * @param dir abscissa direction to check from x0
+     * @param proj the projection to use
+     * @param x0   provided abscissa (peak precise start or stop abscissa)
+     * @param dir  abscissa direction to check from x0
      * @return minimum chunk cumulated height on peak external side
      */
-    private int getChunk (int x0,
+    private int getChunk (Projection proj,
+                          int x0,
                           int dir)
     {
         // Beginning of range, close to peak side
@@ -1064,7 +1241,7 @@ public class StaffProjector
         int chunk = Integer.MAX_VALUE;
 
         for (int x = x1; (dir * (x2 - x)) >= 0; x += dir) {
-            chunk = Math.min(chunk, projection.getValue(x));
+            chunk = Math.min(chunk, proj.getValue(x));
         }
 
         return chunk;
@@ -1130,6 +1307,38 @@ public class StaffProjector
         }
 
         return -1;
+    }
+
+    //--------------//
+    // getSteepness //
+    //--------------//
+    /**
+     * Report how steep the sides of a peak are.
+     *
+     * @param proj     the projection to use
+     * @param rawStart raw starting abscissa of peak
+     * @param rawStop  raw stopping abscissa of peak
+     * @return the best absolute derivative of the less steep side
+     */
+    private int getSteepness (Projection proj,
+                              int rawStart,
+                              int rawStop)
+    {
+        final double mid = (rawStart + rawStop) / 2.0;
+        final int xMin = sheet.xClamp(rawStart - params.barRefineDx);
+        final int xMax = sheet.xClamp(rawStop + params.barRefineDx);
+        int up = 0;
+        int down = 0;
+
+        for (int x = xMin; x <= Math.floor(mid); x++) {
+            up = Math.max(up, proj.getDerivative(x));
+        }
+
+        for (int x = (int) Math.ceil(mid); x <= xMax; x++) {
+            down = Math.max(down, -proj.getDerivative(x));
+        }
+
+        return Math.min(up, down);
     }
 
     //------------------//
@@ -1387,6 +1596,7 @@ public class StaffProjector
      * Thus, to detect attached heads, we add a test on cumulated black pixels just outside the
      * peak (the chunks).
      *
+     * @param proj          the projection to use
      * @param xStart        raw abscissa that starts peak
      * @param xStop         raw abscissa that stops peak
      * @param dir           -1 for going left, +1 for going right
@@ -1395,7 +1605,8 @@ public class StaffProjector
      * @param addedChunk    additional chunk on peak outer side
      * @return the best peak side, or null if none
      */
-    private PeakSide refinePeakSide (int xStart,
+    private PeakSide refinePeakSide (Projection proj,
+                                     int xStart,
                                      int xStop,
                                      int dir,
                                      boolean halfMode,
@@ -1418,7 +1629,7 @@ public class StaffProjector
         Integer bestX = null; // Abscissa at best derivative
 
         for (int x = x1; (dir * (x2 - x)) >= 0; x += dir) {
-            final int der = projection.getDerivative(x);
+            final int der = proj.getDerivative(x);
 
             if ((dir * (bestDer - der)) > 0) {
                 bestDer = der;
@@ -1433,7 +1644,7 @@ public class StaffProjector
             final double derImpact = (double) bestDer / (minBar - minDerivative);
 
             // Presence of chunks next to peak?
-            final int chunk = getChunk(x, dir);
+            final int chunk = getChunk(proj, x, dir);
             double chunkImpact = (chunk < minChunk) ? 1.0
                     : ((chunk > maxChunk) ? 0.0
                             : ((double) (maxChunk - chunk) / (maxChunk - minChunk)));
@@ -1444,7 +1655,7 @@ public class StaffProjector
             int border = (dir > 0) ? (sheet.getWidth() - 1) : 0;
 
             if (x2 == border) {
-                final int der = projection.getValue(border);
+                final int der = proj.getValue(border);
 
                 if (der >= minDerivative) {
                     double derImpact = (double) der / (minBar - minDerivative);
@@ -1817,6 +2028,22 @@ public class StaffProjector
                 0.25,
                 "Abscissa margin for refining peak sides");
 
+        private final Scale.Fraction minBarLean = new Scale.Fraction(
+                0.2,
+                "Minimum abscissa shift from top to bottom of a leaning bar");
+
+        private final Scale.Fraction maxBarLean = new Scale.Fraction(
+                0.4,
+                "Maximum abscissa shift from top to bottom of a leaning bar");
+
+        private final Constant.Ratio minLeanSteepnessRatio = new Constant.Ratio(
+                1.5,
+                "Minimum steepness of a leaning bar, compared with its vertical projection");
+
+        private final Constant.Ratio minLeanImpact = new Constant.Ratio(
+                0.75,
+                "Minimum value of every impact of a leaning bar");
+
         private final Constant.Integer topDerivativeNumber = new Constant.Integer(
                 "count",
                 5,
@@ -1902,6 +2129,10 @@ public class StaffProjector
 
         final int barRefineDx;
 
+        final int minBarLean;
+
+        final int maxBarLean;
+
         final int minSmallBlankWidth;
 
         final int minStandardBlankWidth;
@@ -1947,6 +2178,8 @@ public class StaffProjector
                 staffAbscissaMargin = large.toPixels(constants.staffAbscissaMargin);
                 barChunkDx = large.toPixels(constants.barChunkDx);
                 barRefineDx = large.toPixels(constants.barRefineDx);
+                minBarLean = large.toPixels(constants.minBarLean);
+                maxBarLean = large.toPixels(constants.maxBarLean);
                 minSmallBlankWidth = large.toPixels(constants.minSmallBlankWidth);
                 minStandardBlankWidth = large.toPixels(constants.minStandardBlankWidth);
                 maxForeignWidth = large.toPixels(constants.maxForeignWidth);
