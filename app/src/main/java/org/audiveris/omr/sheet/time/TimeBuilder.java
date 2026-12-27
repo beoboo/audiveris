@@ -398,6 +398,10 @@ public abstract class TimeBuilder
                 4.0,
                 "Width of region of interest for time signature");
 
+        private final Scale.Fraction wideRoiWidth = new Scale.Fraction(
+                5.5,
+                "Width of region of interest for a wide time signature, such as 12/8");
+
         private final Scale.Fraction yMargin = new Scale.Fraction(
                 0.10,
                 "Vertical white margin on raw rectangle");
@@ -442,6 +446,10 @@ public abstract class TimeBuilder
                 0.4,
                 "Maximum cumul value in space");
 
+        private final Scale.Fraction maxTrimCumul = new Scale.Fraction(
+                0.15,
+                "Maximum cumul value in a side column to be trimmed");
+
         // Beware: A too small value might miss the whole time-sig
         private final Scale.Fraction maxFirstSpaceWidth = new Scale.Fraction(
                 2.5,
@@ -473,6 +481,8 @@ public abstract class TimeBuilder
         //
         final int roiWidth;
 
+        final int wideRoiWidth;
+
         final int maxFirstSpaceWidth;
 
         final int maxInnerSpace;
@@ -502,6 +512,8 @@ public abstract class TimeBuilder
 
         final int maxSpaceCumul;
 
+        final int maxTrimCumul;
+
         /** Minimum extension on each side of staff middle line, as an interline fraction. */
         final double minWholeStraddle;
 
@@ -519,6 +531,7 @@ public abstract class TimeBuilder
                 // Use sheet large interline scale
                 final InterlineScale large = scale.getInterlineScale();
                 roiWidth = large.toPixels(constants.roiWidth);
+                wideRoiWidth = large.toPixels(constants.wideRoiWidth);
                 maxFirstSpaceWidth = large.toPixels(constants.maxFirstSpaceWidth);
                 maxInnerSpace = large.toPixels(constants.maxInnerSpace);
             }
@@ -537,6 +550,7 @@ public abstract class TimeBuilder
                 minWholeTimeWeight = specific.toPixels(constants.minWholeTimeWeight);
                 minHalfTimeWeight = specific.toPixels(constants.minHalfTimeWeight);
                 maxSpaceCumul = specific.toPixels(constants.maxSpaceCumul);
+                maxTrimCumul = specific.toPixels(constants.maxTrimCumul);
             }
         }
     }

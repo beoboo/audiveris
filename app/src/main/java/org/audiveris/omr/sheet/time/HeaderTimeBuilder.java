@@ -64,6 +64,7 @@ import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -97,10 +98,10 @@ public class HeaderTimeBuilder
     private final StaffHeader.Range range;
 
     /** Projection of foreground pixels, indexed by abscissa. */
-    private final IntegerFunction projection;
+    private IntegerFunction projection;
 
     /** Region of interest for time-sig. */
-    private final Rectangle roi;
+    private Rectangle roi;
 
     /** 3 adapters for glyph building, one for each kind: whole, num & den. */
     final Map<TimeKind, TimeAdapter> adapters = new EnumMap<>(TimeKind.class);
@@ -131,7 +132,7 @@ public class HeaderTimeBuilder
         }
 
         final Sheet sheet = staff.getSystem().getSheet();
-        roi = sheet.clamp(getRoi());
+        roi = sheet.clamp(getRoi(params.roiWidth));
 
         projection = getProjection();
     }
@@ -203,6 +204,34 @@ public class HeaderTimeBuilder
 
         range.setStart(first.stop);
         range.setStop(spaces.get(spaces.size() - 1).start);
+    }
+
+    //------------//
+    // buildParts //
+    //------------//
+    /**
+     * Build all the glyphs (not registered) found in the provided area.
+     *
+     * @param rect the area to search
+     * @return the glyphs found, the tiny ones excepted
+     */
+    private List<Glyph> buildParts (Rectangle rect)
+    {
+        final Sheet sheet = system.getSheet();
+
+        // Grab pixels out of staff-free source
+        ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+        ByteProcessor buf = new ByteProcessor(rect.width, rect.height);
+        buf.copyBits(source, -rect.x, -rect.y, Blitter.COPY);
+
+        // Extract parts
+        RunTable runTable = new RunTableFactory(Orientation.VERTICAL).createTable(buf);
+        List<Glyph> parts = GlyphFactory.buildGlyphs(runTable, rect.getLocation());
+
+        // Keep only interesting parts
+        purgeParts(parts, rect);
+
+        return parts;
     }
 
     //-------------//
@@ -327,6 +356,70 @@ public class HeaderTimeBuilder
     @Override
     protected void findCandidates ()
     {
+        searchCandidates();
+
+        // A wide signature (such as 12/8) may extend beyond the region of interest
+        if (wholes.isEmpty() && (nums.isEmpty() || dens.isEmpty()) && isRoiCut()) {
+            setRoi(params.wideRoiWidth);
+
+            if (startsWithOne()) {
+                logger.debug("Staff#{} time sig perhaps cut, using a wider region", staff.getId());
+                discardCandidates();
+                processHalf(NUM);
+                processHalf(DEN);
+
+                if (!dens.isEmpty() && nums.stream().anyMatch(
+                        n -> n.getShape() == Shape.TIME_TWELVE)) {
+                    return;
+                }
+
+                // Not a wide signature, back to standard region
+                discardCandidates();
+                setRoi(params.roiWidth);
+                searchCandidates();
+            } else {
+                setRoi(params.roiWidth);
+                browseProjection();
+            }
+        }
+    }
+
+    //-------------------//
+    // discardCandidates //
+    //-------------------//
+    /**
+     * Forget all the candidates found so far.
+     */
+    private void discardCandidates ()
+    {
+        cleanup();
+        adapters.clear();
+        wholes.clear();
+        nums.clear();
+        dens.clear();
+    }
+
+    //----------//
+    // isRoiCut //
+    //----------//
+    /**
+     * Report whether there is still some ink on the last column of the region of interest.
+     *
+     * @return true if so
+     */
+    private boolean isRoiCut ()
+    {
+        return projection.getValue((roi.x + roi.width) - 1) > params.maxSpaceCumul;
+    }
+
+    //------------------//
+    // searchCandidates //
+    //------------------//
+    /**
+     * Search the current region of interest for whole, num and den candidates.
+     */
+    private void searchCandidates ()
+    {
         // Projection can help refine the abscissa range
         browseProjection();
 
@@ -335,6 +428,28 @@ public class HeaderTimeBuilder
             processHalf(NUM); // Look for top halves      (like 6/)
             processHalf(DEN); // Look for bottom halves   (like /8)
         }
+    }
+
+    //-------------//
+    // getHalfRect //
+    //-------------//
+    /**
+     * Report the rectangular search area for the desired half of time-sig.
+     *
+     * @param half which half (top or bottom) is being searched for
+     * @return the search area
+     */
+    private Rectangle getHalfRect (TimeKind half)
+    {
+        final int top = roi.y + ((half == NUM) ? 0 : (roi.height - (roi.height / 2)));
+        final Rectangle rect = new Rectangle(
+                range.getStart(),
+                top,
+                range.getWidth(),
+                roi.height / 2);
+        rect.grow(0, -params.yMargin);
+
+        return rect;
     }
 
     //----------//
@@ -347,21 +462,8 @@ public class HeaderTimeBuilder
      */
     private List<Glyph> getParts (Rectangle rect)
     {
-        final Sheet sheet = system.getSheet();
-
-        // Grab pixels out of staff-free source
-        ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
-        ByteProcessor buf = new ByteProcessor(rect.width, rect.height);
-        buf.copyBits(source, -rect.x, -rect.y, Blitter.COPY);
-
-        // Extract parts
-        RunTable runTable = new RunTableFactory(Orientation.VERTICAL).createTable(buf);
-        List<Glyph> parts = GlyphFactory.buildGlyphs(runTable, rect.getLocation());
-
-        // Keep only interesting parts
-        purgeParts(parts, rect);
-
-        final GlyphIndex glyphIndex = sheet.getGlyphIndex();
+        final List<Glyph> parts = buildParts(rect);
+        final GlyphIndex glyphIndex = system.getSheet().getGlyphIndex();
 
         for (ListIterator<Glyph> li = parts.listIterator(); li.hasNext();) {
             final Glyph part = li.next();
@@ -410,12 +512,13 @@ public class HeaderTimeBuilder
     /**
      * Define the region of interest to browse for time signature.
      *
+     * @param width the desired region width
      * @return the Region Of Interest rectangle
      */
-    private Rectangle getRoi ()
+    private Rectangle getRoi (int width)
     {
         final int start = range.browseStart;
-        final int stop = staff.getBrowseStop(start, (start + params.roiWidth) - 1);
+        final int stop = staff.getBrowseStop(start, (start + width) - 1);
         final int top = Math.min(staff.getFirstLine().yAt(start), staff.getFirstLine().yAt(stop));
         final int bottom = Math.max(staff.getLastLine().yAt(stop), staff.getLastLine().yAt(stop));
         range.browseStop = stop;
@@ -508,14 +611,13 @@ public class HeaderTimeBuilder
         final List<Inter> inters = (half == NUM) ? nums : dens;
 
         // Define proper rectangular search area for this side
-        int top = roi.y + ((half == NUM) ? 0 : (roi.height - (roi.height / 2)));
-        Rectangle rect = new Rectangle(range.getStart(), top, range.getWidth(), roi.height / 2);
-        rect.grow(0, -params.yMargin);
+        Rectangle rect = getHalfRect(half);
         staff.addAttachment("T" + ((half == NUM) ? "N" : "D"), rect);
 
         //TODO: Should not try each and every combination of parts
         // Perhaps take all of them (or the largest ones?) and evaluate the compound
         List<Glyph> parts = getParts(rect);
+        trimWideParts(parts);
         HalfAdapter adapter = new HalfAdapter(half, parts);
         adapters.put(half, adapter);
         new GlyphCluster(adapter, null).decompose();
@@ -614,6 +716,114 @@ public class HeaderTimeBuilder
         if (!toRemove.isEmpty()) {
             parts.removeAll(toRemove);
         }
+    }
+
+    //--------//
+    // setRoi //
+    //--------//
+    /**
+     * Use a region of interest of the provided width, and forget the precise range.
+     *
+     * @param width the desired region width
+     */
+    private void setRoi (int width)
+    {
+        range.reset();
+        roi = system.getSheet().clamp(getRoi(width));
+        projection = getProjection();
+    }
+
+    //---------------//
+    // startsWithOne //
+    //---------------//
+    /**
+     * Browse the region of interest and report whether the leftmost item in its upper half is
+     * a digit 1.
+     *
+     * @return true if so
+     */
+    private boolean startsWithOne ()
+    {
+        browseProjection();
+
+        if (!range.hasStart() || (range.getWidth() < params.minTimeWidth)) {
+            return false;
+        }
+
+        final Rectangle rect = getHalfRect(NUM);
+
+        return buildParts(rect).stream().min(Comparator.comparingInt(Glyph::getLeft)).filter(
+                g -> TimeDigits.isOne(g.getBuffer(), rect.height)).isPresent();
+    }
+
+    //---------------//
+    // trimWideParts //
+    //---------------//
+    /**
+     * Trim the parts slightly too wide for a digit, by removing their almost empty side columns.
+     * <p>
+     * A digit may be joined to a remnant of staff line, or to the serif of a digit in the other
+     * half.
+     *
+     * @param parts (input/output) the parts found in one half
+     */
+    private void trimWideParts (List<Glyph> parts)
+    {
+        for (ListIterator<Glyph> li = parts.listIterator(); li.hasNext();) {
+            final Glyph part = li.next();
+
+            if (part.getWidth() <= params.maxTimeWidth) {
+                continue;
+            }
+
+            final Rectangle core = getCore(part.getBuffer(), params.maxTrimCumul);
+
+            if ((core == null) || (core.width == part.getWidth())
+                    || (core.width > params.maxTimeWidth)) {
+                continue;
+            }
+
+            final ByteProcessor buf = new ByteProcessor(core.width, core.height);
+            buf.copyBits(part.getBuffer(), -core.x, -core.y, Blitter.COPY);
+
+            final RunTable table = new RunTableFactory(Orientation.VERTICAL).createTable(buf);
+            final Glyph trimmed = system.registerGlyph(
+                    new Glyph(part.getLeft() + core.x, part.getTop() + core.y, table),
+                    null);
+            logger.debug("Staff#{} {} trimmed to {}", staff.getId(), part, trimmed);
+            li.set(trimmed);
+        }
+    }
+
+    /**
+     * Report the region left when almost empty columns are removed from both sides.
+     *
+     * @param buf      the pixels
+     * @param maxCumul maximum number of pixels in an almost empty column
+     * @return the remaining region (at full height), or null if nothing is left
+     */
+    static Rectangle getCore (ByteProcessor buf,
+                              int maxCumul)
+    {
+        int left = -1;
+        int right = -1;
+
+        for (int x = 0; x < buf.getWidth(); x++) {
+            int cumul = 0;
+
+            for (int y = 0; y < buf.getHeight(); y++) {
+                if (buf.get(x, y) == 0) {
+                    cumul++;
+                }
+            }
+
+            if (cumul > maxCumul) {
+                left = (left == -1) ? x : left;
+                right = x;
+            }
+        }
+
+        return (left == -1) ? null : new Rectangle(left, 0, right - left + 1, buf.getHeight());
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------

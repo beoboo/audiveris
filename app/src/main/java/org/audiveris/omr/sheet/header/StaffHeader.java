@@ -272,6 +272,15 @@ public class StaffHeader
         }
 
         /**
+         * Forget the precise start and stop, if any.
+         */
+        public void reset ()
+        {
+            start = null;
+            stop = null;
+        }
+
+        /**
          * Set range start abscissa
          *
          * @param start the precise abscissa of item left side
