@@ -125,6 +125,83 @@ public class BeamStructure
 
     //~ Methods ------------------------------------------------------------------------------------
 
+    //----------------//
+    // addStuckBorder //
+    //----------------//
+    /**
+     * Add the hidden border of a beam which is stuck to a longer one.
+     * <p>
+     * When the ink fills the gap between two beams of different lengths, the glyph has a straight
+     * border on one side, and a step in its border on the other side.
+     * The step gives two border lines, one for each beam, but the inner border of the shorter beam
+     * can't be seen.
+     * <p>
+     * Something else may be stuck to a beam, typically a note head, so the border must be long
+     * and straight.
+     *
+     * @param yDir     direction from base border to hidden border: -1 upward, +1 downward
+     * @param baseMap  configuration of lines on the side with a step
+     * @param otherMap (output) configuration of lines on the other side
+     */
+    private void addStuckBorder (double yDir,
+                                 SortedMap<Double, Line2D> baseMap,
+                                 SortedMap<Double, Line2D> otherMap)
+    {
+        Entry<Double, Line2D> alone = null; // The base line with no other line
+        Double pitch = null; // Distance to the closest base line
+
+        for (Entry<Double, Line2D> entry : baseMap.entrySet()) {
+            if (lookupLine(entry.getKey() + (yDir * params.typicalHeight), otherMap) == null) {
+                if (alone != null) {
+                    return;
+                }
+
+                alone = entry;
+            }
+        }
+
+        if (alone == null) {
+            return;
+        }
+
+        for (Double offset : baseMap.keySet()) {
+            // The longer beam is located beyond the hidden border
+            final double dy = (offset - alone.getKey()) * yDir;
+
+            if ((dy > 0) && ((pitch == null) || (dy < pitch))) {
+                pitch = dy;
+            }
+        }
+
+        if ((pitch == null) || (pitch > (constants.maxStuckPitch.getValue() * params.typicalHeight))) {
+            return;
+        }
+
+        final Line2D base = alone.getValue();
+        final double height = Math.min(pitch, params.typicalHeight);
+        final double dy = yDir * height;
+        final Line2D hidden = new Line2D.Double(
+                base.getX1(),
+                base.getY1() + dy,
+                base.getX2(),
+                base.getY2() + dy);
+        final Line2D median = new Line2D.Double(
+                base.getX1(),
+                base.getY1() + (dy / 2),
+                base.getX2(),
+                base.getY2() + (dy / 2));
+        final BeamLine line = new BeamLine(median, height);
+        final double width = base.getX2() - base.getX1();
+        final VerticalSide side = (yDir < 0) ? BOTTOM : TOP;
+
+        if (isWideEnough(
+                width,
+                params,
+                () -> (computeJitter(line, side) * glyph.getWidth()) / width)) {
+            otherMap.put(alone.getKey() + dy, hidden);
+        }
+    }
+
     //-------------//
     // adjustSides //
     //-------------//
@@ -378,6 +455,10 @@ public class BeamStructure
                     glyph.getWidth());
         }
 
+        if (sectionLine.getNumberOfPoints() < 2) {
+            return Double.POSITIVE_INFINITY; // No border there
+        }
+
         return sectionLine.getMeanDistance() / glyph.getWidth();
     }
 
@@ -417,8 +498,14 @@ public class BeamStructure
         completeBorderLines(+1, globalSlope, topMap, bottomMap);
         completeBorderLines(-1, globalSlope, bottomMap, topMap);
 
+        if (topMap.size() == (bottomMap.size() - 1)) {
+            addStuckBorder(-1, bottomMap, topMap);
+        } else if (bottomMap.size() == (topMap.size() - 1)) {
+            addStuckBorder(+1, topMap, bottomMap);
+        }
+
         if (topMap.size() != bottomMap.size()) {
-            return null; // This should never happen!
+            return null;
         }
 
         // Loop on beam lines
@@ -942,6 +1029,10 @@ public class BeamStructure
         private final Constant.Ratio minStuckRatio = new Constant.Ratio(
                 1.75,
                 "Minimum height for two stuck beams, specified as ratio of typical beam height");
+
+        private final Constant.Ratio maxStuckPitch = new Constant.Ratio(
+                1.75,
+                "Maximum distance between two stuck beams, specified as ratio of typical beam height");
 
         private final Constant.Ratio maxStuckJitter = new Constant.Ratio(
                 0.02,
