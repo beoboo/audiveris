@@ -63,6 +63,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 
 /**
  * Class <code>StaffProjector</code> is in charge of analyzing a staff projection onto
@@ -760,6 +761,66 @@ public class StaffProjector
                 allBlanks);
     }
 
+    //-----------------------//
+    // findBlankAfterForeign //
+    //-----------------------//
+    /**
+     * Look, right after the supposed beginning of staff lines, for something which is not made of
+     * staff lines and which is separated from the actual lines by a wide blank region.
+     *
+     * @param linesEnd supposed left abscissa of staff lines
+     * @return the blank region found just before the actual lines, or null
+     */
+    private Blank findBlankAfterForeign (int linesEnd)
+    {
+        if (staff.getLineCount() < 4) {
+            return null;
+        }
+
+        return findBlankAfterForeign(
+                allBlanks,
+                linesEnd,
+                params.maxForeignWidth,
+                params.minStandardBlankWidth,
+                this::hasStaffLines);
+    }
+
+    /**
+     * Look for a wide blank region, with no staff lines before it and staff lines right after it.
+     *
+     * @param blanks          all blank regions, from left to right
+     * @param linesEnd        supposed left abscissa of staff lines
+     * @param maxForeignWidth maximum distance from linesEnd to the blank region
+     * @param minBlankWidth   minimum width of the blank region
+     * @param hasLines        tells whether there are staff lines between two abscissae
+     * @return the blank region found, or null
+     */
+    static Blank findBlankAfterForeign (List<Blank> blanks,
+                                        int linesEnd,
+                                        int maxForeignWidth,
+                                        int minBlankWidth,
+                                        BiPredicate<Integer, Integer> hasLines)
+    {
+        for (Blank blank : blanks) {
+            if (blank.start <= linesEnd) {
+                continue;
+            }
+
+            if ((blank.start - linesEnd) > maxForeignWidth) {
+                return null;
+            }
+
+            if (blank.getWidth() >= minBlankWidth) {
+                final boolean before = hasLines.test(linesEnd, blank.start - 1);
+                final boolean after = hasLines.test(blank.stop + 1, blank.stop + minBlankWidth);
+
+                return (!before && after) ? blank : null;
+            }
+        }
+
+        return null;
+    }
+
     //---------------//
     // findBracePeak //
     //---------------//
@@ -1397,6 +1458,42 @@ public class StaffProjector
     }
 
     //---------------//
+    // hasStaffLines //
+    //---------------//
+    /**
+     * Report whether there is a column, in the provided range, with ink on all staff lines but
+     * one at most.
+     *
+     * @param x1 first abscissa of range
+     * @param x2 last abscissa of range
+     * @return true if so
+     */
+    private boolean hasStaffLines (int x1,
+                                   int x2)
+    {
+        for (int x = sheet.xClamp(x1); x <= sheet.xClamp(x2); x++) {
+            int count = 0;
+
+            for (LineInfo line : staff.getLines()) {
+                final int y = line.yAt(x);
+
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (pixelFilter.get(x, sheet.yClamp(y + dy)) == 0) {
+                        count++;
+                        break;
+                    }
+                }
+            }
+
+            if (count >= (staff.getLineCount() - 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //---------------//
     // refineLeftEnd //
     //---------------//
     /**
@@ -1405,12 +1502,23 @@ public class StaffProjector
      * When this method is called, the staff sides are defined only by the ends of the lines built
      * with long sections.
      * We stop right after the blank region found before the lines start.
+     * <p>
+     * The lines may have been wrongly extended to the left through something else, typically the
+     * number of an exercise, in that case we stop right after the blank region that follows it.
      *
-     * @return true if the staff left end has been extended
+     * @return true if the staff left end has been modified
      */
     public boolean refineLeftEnd ()
     {
         final int linesEnd = staff.getAbscissa(LEFT); // As defined by end of long staff sections
+        final Blank gap = findBlankAfterForeign(linesEnd);
+
+        if (gap != null) {
+            logger.debug("Staff#{} LEFT moved from {} to {}", staff.getId(), linesEnd, gap.stop + 1);
+            staff.setAbscissa(LEFT, gap.stop + 1);
+            return true;
+        }
+
         final Blank blank = selectBlank(LEFT, linesEnd, params.minSmallBlankWidth);
 
         if (blank != null) {
@@ -1630,7 +1738,7 @@ public class StaffProjector
      * An abscissa region where no staff lines are detected and thus indicates possible
      * end of staff.
      */
-    private static class Blank
+    static class Blank
             implements Comparable<Blank>
     {
         /** First abscissa in region. */
@@ -1750,6 +1858,10 @@ public class StaffProjector
                 1.0,
                 "Minimum width for a standard blank region (left of lines)");
 
+        private final Scale.Fraction maxForeignWidth = new Scale.Fraction(
+                5.0,
+                "Maximum width of a foreign item taken for the beginning of staff lines");
+
         private final Scale.Fraction minWideBlankWidth = new Scale.Fraction(
                 2.0,
                 "Minimum width for a wide blank region (to limit peaks search)");
@@ -1794,6 +1906,8 @@ public class StaffProjector
 
         final int minStandardBlankWidth;
 
+        final int maxForeignWidth;
+
         final int minWideBlankWidth;
 
         final int maxBarWidth;
@@ -1835,6 +1949,7 @@ public class StaffProjector
                 barRefineDx = large.toPixels(constants.barRefineDx);
                 minSmallBlankWidth = large.toPixels(constants.minSmallBlankWidth);
                 minStandardBlankWidth = large.toPixels(constants.minStandardBlankWidth);
+                maxForeignWidth = large.toPixels(constants.maxForeignWidth);
                 minWideBlankWidth = large.toPixels(constants.minWideBlankWidth);
                 maxBarWidth = large.toPixels(constants.maxBarWidth);
                 maxBracePeakWidth = large.toPixels(constants.maxBracePeakWidth);

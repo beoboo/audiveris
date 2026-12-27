@@ -1663,6 +1663,26 @@ public class LinesRetriever
 
             final int x = staff.getAbscissa(LEFT); // New left abscissa
 
+            if (x > oldx) {
+                // Lines were wrongly extended to the left, leave the sections found there
+                for (LineInfo info : staff.getLines()) {
+                    final StaffFilament filament = (StaffFilament) info;
+
+                    for (Section section : new ArrayList<>(filament.getMembers())) {
+                        final Rectangle box = section.getBounds();
+
+                        if ((box.x + box.width) <= x) {
+                            filament.removeSection(section);
+                        }
+                    }
+
+                    final Point2D start = new Point2D.Double(x, filament.yAt(x));
+                    filament.setEndingPoints(start, filament.getStopPoint());
+                }
+
+                continue;
+            }
+
             // Adjust each line filament and include the impacted sections
             final int yMin = Math.min(staff.getFirstLine().yAt(x), staff.getFirstLine().yAt(oldx));
             final int yMax = Math.max(staff.getLastLine().yAt(x), staff.getLastLine().yAt(oldx));
