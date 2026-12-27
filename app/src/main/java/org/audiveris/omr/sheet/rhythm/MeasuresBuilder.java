@@ -28,6 +28,7 @@ import org.audiveris.omr.math.BasicLine;
 import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Scale;
+import org.audiveris.omr.sheet.Skew;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sig.SIGraph;
@@ -204,8 +205,7 @@ public class MeasuresBuilder
 
         for (int i = 0; i < topBars.size(); i++) {
             final StaffBarlineInter topSb = topBars.get(i);
-            final Measure measure = topSb.isStaffEnd(HorizontalSide.LEFT) ? null
-                    : new Measure(part);
+            final Measure measure = isSystemEnd(i, LEFT) ? null : new Measure(part);
 
             if (measure != null) {
                 part.addMeasure(measure);
@@ -251,7 +251,7 @@ public class MeasuresBuilder
         // - Staff with no barline at all, we consider we have just one measure
         // - Concrete ending measure with no barline on its right side
         if (topBars.isEmpty() || // No barline at all
-                !topBars.get(topBars.size() - 1).isStaffEnd(RIGHT)) // Measure w/o right barline
+                !isSystemEnd(topBars.size() - 1, RIGHT)) // Measure w/o right barline
         {
             final Measure measure = new Measure(part);
             part.addMeasure(measure);
@@ -308,7 +308,9 @@ public class MeasuresBuilder
     {
         MeasureStack lastStack = system.getLastStack();
 
-        Measure topMeasure = lastStack.getFirstMeasure();
+        // Beware of a staff which stops before the last measure
+        final Staff refStaff = getReferenceStaff(RIGHT);
+        final Measure topMeasure = lastStack.getMeasureAt(refStaff);
 
         // Check whether it is a short measure with no ending barline
         if (topMeasure.getRightPartBarline() != null) {
@@ -317,7 +319,10 @@ public class MeasuresBuilder
 
         int minStandardWidth = system.getSheet().getScale().toPixels(constants.minStandardWidth);
 
-        if (topMeasure.getWidth() >= minStandardWidth) {
+        final int width = topMeasure.getAbscissa(RIGHT, refStaff) //
+                - topMeasure.getAbscissa(LEFT, refStaff);
+
+        if (width >= minStandardWidth) {
             return;
         }
 
@@ -347,7 +352,8 @@ public class MeasuresBuilder
             Part part = head.getPart();
             Measure measure = part.getMeasureAt(head.getCenter());
 
-            if (measure.getStack() == lastStack) {
+            // No measure for a head located outside its staff limits
+            if ((measure != null) && (measure.getStack() == lastStack)) {
                 if (logger.isDebugEnabled() || head.isVip()) {
                     logger.info("Courtesy {} purging {}", lastStack, head);
                 }
@@ -364,6 +370,9 @@ public class MeasuresBuilder
      * Make sure the groups of barlines are consistent within this system.
      * <p>
      * Same number for each staff, and vertically aligned.
+     * <p>
+     * A staff which does not go up to a column has no say on it: it can lack the barline or, when
+     * it covers just a portion of the system, have a barline where it starts or stops.
      */
     private void enforceSystemConsistency ()
     {
@@ -418,11 +427,13 @@ public class MeasuresBuilder
                 final String prefix = system.getLogPrefix();
                 logger.info(ct.trans("truncated.barline.column", prefix, column));
 
-                if (groupCount < (staffCount - groupCount)) {
+                final int missing = column.countMissing();
+
+                if (groupCount < missing) {
                     // Delete the minority
-                    logger.info(ct.trans("deleting .minor.column", prefix, column));
+                    logger.info(ct.trans("deleting.minor.column", prefix, column));
                     column.delete();
-                } else if (groupCount > (staffCount - groupCount)) {
+                } else if (groupCount > missing) {
                     // Spread the majority
                     logger.info(ct.trans("expanding.major.column", prefix, column));
                     column.expand();
@@ -434,6 +445,48 @@ public class MeasuresBuilder
             }
         }
     }
+
+    //-------------------//
+    // getReferenceStaff //
+    //-------------------//
+    /**
+     * Report the staff which tells where the system ends on the provided side.
+     *
+     * @param side provided horizontal side
+     * @return the reference staff
+     */
+    private Staff getReferenceStaff (HorizontalSide side)
+    {
+        for (Staff staff : system.getStaves()) {
+            if (system.reachesEnd(staff, side)) {
+                return staff;
+            }
+        }
+
+        return system.getFirstStaff(); // Cannot happen
+    }
+
+    //-------------//
+    // isSystemEnd //
+    //-------------//
+    /**
+     * Report whether the barlines at provided index are located on provided side of the system.
+     * <p>
+     * All staves in system have the same number of barlines, but a staff can cover just a portion
+     * of the system width, for example the small staff of an <i>ossia</i>.
+     * The decision must be the same for all staves, to get the same number of measures in each.
+     *
+     * @param index index in sequence of StaffBarlineInter's
+     * @param side  provided horizontal side
+     * @return true if so
+     */
+    private boolean isSystemEnd (int index,
+                                 HorizontalSide side)
+    {
+        return staffBarsMap.get(getReferenceStaff(side)).get(index).isStaffEnd(side);
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
 
     //--------//
     // Column //
@@ -487,6 +540,26 @@ public class MeasuresBuilder
         {
             // Sort by increasing (de-skewed) abscissa.
             return Double.compare(this.getDeskewedAbscissa(), that.getDeskewedAbscissa());
+        }
+
+        /**
+         * Count the staves (tablatures excluded) which go up to this column but have no group.
+         *
+         * @return the number of staves that lack a group in this column
+         */
+        private int countMissing ()
+        {
+            final Skew skew = system.getSkew();
+            int count = 0;
+
+            for (Staff staff : system.getStaves()) {
+                if (!staff.isTablature() && (groups.get(staff) == null) //
+                        && staff.covers(getDeskewedAbscissa(), skew)) {
+                    count++;
+                }
+            }
+
+            return count;
         }
 
         /**
@@ -625,8 +698,6 @@ public class MeasuresBuilder
             return sb.toString();
         }
     }
-
-    //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
     // Constants //

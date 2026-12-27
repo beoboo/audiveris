@@ -1245,124 +1245,157 @@ public class BarsRetriever
      * lines are not yet fully defined, and projection may be biased by brace touching next bar).
      * <p>
      * When there is no first bar group, use only staff lines horizontal limits as the staff limit.
+     * <p>
+     * All staves are required first, because the lines of a staff may seem to start too early if
+     * something, such as a part name, is drawn on them: the other staves then look like partial
+     * staves. Only if there is no such start column, the partial staves are ignored.
      */
     private void detectStartColumns ()
     {
-        SystemLoop:
         for (SystemInfo system : sheet.getSystems()) {
-            List<BarColumn> columns = columnMap.get(system);
-            BarColumn startColumn = null; // Last full column (within same group as first full)
-            final List<BarColumn> startGroup = new ArrayList<>(); // Whole starting group
-
-            for (int i = 0; i < columns.size(); i++) {
-                final BarColumn column = columns.get(i);
-
-                if (column.isFull()) {
-                    if (startColumn != null) {
-                        double gap = (column.getXDsk() - (column.getWidth() / 2)) - (startColumn
-                                .getXDsk() + (startColumn.getWidth() / 2));
-                        int maxGap = (i == 1) ? params.maxBraceBarGap : params.maxDoubleBarGap;
-
-                        if (gap > maxGap) {
-                            break; // We are now too far on right
-                        }
-                    }
-
-                    if (column.isFullyConnected()) {
-                        startColumn = column;
-                        startGroup.add(column);
-                    }
-                }
-            }
-
-            if (startColumn != null) {
-                logger.debug("{} candidate startColumn: {}", system, startColumn);
-
-                StaffPeak[] startPeaks = startColumn.getPeaks();
-                StaffPeak[] firstPeaks = startGroup.get(0).getPeaks();
-                int checked = 0; // Staves checked against their line ends
-                final List<Staff> inside = new ArrayList<>(); // Staves whose lines start before
-
-                for (int ip = 0; ip < startPeaks.length; ip++) {
-                    final StaffPeak peak = startPeaks[ip];
-                    final Staff staff = peak.getStaff();
-
-                    if (!staff.isOneLineStaff()) {
-                        int xLeft = staff.getAbscissa(LEFT); // Based on long line chunks only
-                        checked++;
-
-                        // Not too far right into staff, measured from the group's first
-                        // bar: the long line chunks begin inside the group, so its last
-                        // bar is always too far right.
-                        final StaffPeak first = firstPeaks[ip];
-
-                        if ((first.getStart() - xLeft) > params.maxLinesLeftToStartBar) {
-                            if (first.isVip() || logger.isDebugEnabled()) {
-                                logger.info(
-                                        ct.trans(
-                                                "start.peak.too.far.inside.staff",
-                                                first,
-                                                staff.getId()));
-                            }
-
-                            inside.add(staff);
-
-                            continue;
-                        }
-
-                        // Check column is not too far left of lines (using projection)
-                        StaffProjector projector = projectorOf(staff);
-
-                        if (projector.hasStandardBlank(peak.getStop(), xLeft)) {
-                            if (peak.isVip() || logger.isDebugEnabled()) {
-                                logger.info(
-                                        ct.trans(
-                                                "start.peak.too.far.ahead.staff",
-                                                peak,
-                                                staff.getId()));
-                            }
-
-                            continue SystemLoop;
-                        }
-                    }
-                }
-
-                // Lines that start before the column on most staves: it is not the start.
-                // On a few staves only, these lines are extended by something else drawn on
-                // them, such as a part name: the staves start at the column like the others.
-                // But the lines found on the left of a brace that stands right before the
-                // column are an incipit (the original clef, key and time of the source).
-                if (!inside.isEmpty() && ((2 * inside.size()) >= checked)) {
-                    if (!hasBraceBefore(firstPeaks)) {
-                        continue SystemLoop;
-                    }
-
-                    for (Staff staff : inside) {
-                        staff.setIncipitLeft(staff.getAbscissa(LEFT));
-                    }
-                }
-
-                for (Staff staff : inside) {
-                    logger.info(
-                            ct.trans("staff.lines.before.system.start.bar", system, staff.getId()));
-                }
-
-                // The whole group is the staff end, so purgeLeftPeaks keeps it.
-                for (BarColumn column : startGroup) {
-                    for (StaffPeak peak : column.getPeaks()) {
-                        peak.setStaffEnd(LEFT);
-                    }
-                }
-
-                // The staff starts inside the group's first bar, where retrieveSideBars
-                // looks for it and HeaderBuilder begins.
-                for (StaffPeak peak : startGroup.get(0).getPeaks()) {
-                    peak.getStaff().setAbscissa(LEFT, peak.getStop());
-                }
-            } else if (system.isMultiStaff()) {
+            if (!detectStartColumn(system, false) && !detectStartColumn(system, true)
+                    && system.isMultiStaff()) {
                 logger.warn("No startColumn found for multi-staff {}", system);
             }
         }
+    }
+
+    //-------------------//
+    // detectStartColumn //
+    //-------------------//
+    /**
+     * Detect the start column of the provided system.
+     *
+     * @param system         the system to process
+     * @param ignorePartials true to require only the staves which cover the whole system width
+     * @return true if a start column was found
+     */
+    private boolean detectStartColumn (SystemInfo system,
+                                       boolean ignorePartials)
+    {
+        final List<BarColumn> columns = columnMap.get(system);
+        final List<BarColumn> startGroup = new ArrayList<>(); // Whole starting group
+        BarColumn startColumn = null; // Last full column (within same group as first full)
+
+        for (int i = 0; i < columns.size(); i++) {
+            final BarColumn column = columns.get(i);
+
+            if (ignorePartials ? column.isFullOnFullWidth() : column.isFull()) {
+                if (startColumn != null) {
+                    double gap = (column.getXDsk() - (column.getWidth() / 2)) - (startColumn
+                            .getXDsk() + (startColumn.getWidth() / 2));
+                    int maxGap = (i == 1) ? params.maxBraceBarGap : params.maxDoubleBarGap;
+
+                    if (gap > maxGap) {
+                        break; // We are now too far on right
+                    }
+                }
+
+                if (ignorePartials ? column.isConnectedOnFullWidth() : column.isFullyConnected()) {
+                    startColumn = column;
+                    startGroup.add(column);
+                }
+            }
+        }
+
+        if (startColumn == null) {
+            return false;
+        }
+
+        logger.debug("{} candidate startColumn: {}", system, startColumn);
+
+        StaffPeak[] startPeaks = startColumn.getPeaks();
+        StaffPeak[] firstPeaks = startGroup.get(0).getPeaks();
+        int checked = 0; // Staves checked against their line ends
+        final List<Staff> inside = new ArrayList<>(); // Staves whose lines start before
+
+        for (int ip = 0; ip < startPeaks.length; ip++) {
+            final StaffPeak peak = startPeaks[ip];
+
+            if ((peak == null) || (firstPeaks[ip] == null)) {
+                continue; // Partial staff which starts later
+            }
+
+            final Staff staff = peak.getStaff();
+
+            if (!staff.isOneLineStaff()) {
+                int xLeft = staff.getAbscissa(LEFT); // Based on long line chunks only
+                checked++;
+
+                // Not too far right into staff, measured from the group's first
+                // bar: the long line chunks begin inside the group, so its last
+                // bar is always too far right.
+                final StaffPeak first = firstPeaks[ip];
+
+                if ((first.getStart() - xLeft) > params.maxLinesLeftToStartBar) {
+                    if (first.isVip() || logger.isDebugEnabled()) {
+                        logger.info(
+                                ct.trans(
+                                        "start.peak.too.far.inside.staff",
+                                        first,
+                                        staff.getId()));
+                    }
+
+                    inside.add(staff);
+
+                    continue;
+                }
+
+                // Check column is not too far left of lines (using projection)
+                StaffProjector projector = projectorOf(staff);
+
+                if (projector.hasStandardBlank(peak.getStop(), xLeft)) {
+                    if (peak.isVip() || logger.isDebugEnabled()) {
+                        logger.info(
+                                ct.trans(
+                                        "start.peak.too.far.ahead.staff",
+                                        peak,
+                                        staff.getId()));
+                    }
+
+                    return false;
+                }
+            }
+        }
+
+        // Lines that start before the column on most staves: it is not the start.
+        // On a few staves only, these lines are extended by something else drawn on
+        // them, such as a part name: the staves start at the column like the others.
+        // But the lines found on the left of a brace that stands right before the
+        // column are an incipit (the original clef, key and time of the source).
+        if (!inside.isEmpty() && ((2 * inside.size()) >= checked)) {
+            if (!hasBraceBefore(firstPeaks)) {
+                return false;
+            }
+
+            for (Staff staff : inside) {
+                staff.setIncipitLeft(staff.getAbscissa(LEFT));
+            }
+        }
+
+        for (Staff staff : inside) {
+            logger.info(
+                    ct.trans("staff.lines.before.system.start.bar", system, staff.getId()));
+        }
+
+        // The whole group is the staff end, so purgeLeftPeaks keeps it.
+        for (BarColumn column : startGroup) {
+            for (StaffPeak peak : column.getPeaks()) {
+                if (peak != null) {
+                    peak.setStaffEnd(LEFT);
+                }
+            }
+        }
+
+        // The staff starts inside the group's first bar, where retrieveSideBars
+        // looks for it and HeaderBuilder begins.
+        for (StaffPeak peak : startGroup.get(0).getPeaks()) {
+            if (peak != null) {
+                peak.getStaff().setAbscissa(LEFT, peak.getStop());
+            }
+        }
+
+        return true;
     }
 
     //------------//
@@ -1858,6 +1891,10 @@ public class BarsRetriever
         StaffPeak above = null; // Brace portion found on the staff above
 
         for (StaffPeak peak : columnPeaks) {
+            if (peak == null) {
+                continue;
+            }
+
             final int maxRight = peak.getStart() - 1 - params.braceBarNeutralGap;
             final int minLeft = Math.max(
                     0,
@@ -1905,6 +1942,28 @@ public class BarsRetriever
         return false;
     }
 
+    //--------------------//
+    // isOutwardConnected //
+    //--------------------//
+    /**
+     * Check whether there is a part connection with a staff of full width, on the provided side.
+     *
+     * @param staff the staff to check
+     * @param side  which vertical side to look for from staff
+     * @return true if so
+     */
+    private boolean isOutwardConnected (Staff staff,
+                                        VerticalSide side)
+    {
+        for (BarConnection connection : getConnections(staff, side)) {
+            if (!staff.getSystem().isPartialStaff(connection.getPeak(side).getStaff())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //-----------------//
     // isPartConnected //
     //-----------------//
@@ -1931,7 +1990,8 @@ public class BarsRetriever
      * Check whether the provided brace group corresponds to a 1-instrument part
      * (such as a piano part).
      * Braced staves represent a single part when the count of braced staves is 2 (to be improved?)
-     * and they are internally connected but not connected to external staves.
+     * and they are internally connected but not connected to external staves (a partial staff is
+     * not considered).
      *
      * @param pg the brace PartGroup to check
      * @return true if check is positive
@@ -1953,8 +2013,8 @@ public class BarsRetriever
         final Staff firstStaff = staffManager.getStaff(firstId - 1);
         final Staff lastStaff = staffManager.getStaff(lastId - 1);
 
-        return !isPartConnected(firstStaff, TOP) // Not connected above
-                && !isPartConnected(lastStaff, BOTTOM) // Not connected below
+        return !isOutwardConnected(firstStaff, TOP) // Not connected above
+                && !isOutwardConnected(lastStaff, BOTTOM) // Not connected below
                 && (isPartConnected(firstStaff, BOTTOM) // Either internally connected
                         || // Or accept lack of internal connection
                         sheet.getStub().getProcessingSwitches().getValue(
@@ -2461,6 +2521,9 @@ public class BarsRetriever
     /**
      * Any peak located before staff start (be it start column or non-bar lines start),
      * and which is neither a bracket nor a brace, is purged.
+     * <p>
+     * For a partial staff, which may start right on a barline of the other staves, this barline is
+     * kept in the other staves.
      */
     private void purgeLeftPeaks ()
     {
@@ -2487,7 +2550,16 @@ public class BarsRetriever
                 if (!toRemove.isEmpty()) {
                     logger.debug("Staff#{} removing lefts {}", staff.getId(), toRemove);
                     projector.removePeaks(toRemove);
-                    deleteRelatedColumns(system, toRemove);
+
+                    if (system.isPartialStaff(staff)) {
+                        for (StaffPeak peak : toRemove) {
+                            if (peak.getColumn() != null) {
+                                peak.getColumn().removePeak(peak);
+                            }
+                        }
+                    } else {
+                        deleteRelatedColumns(system, toRemove);
+                    }
                 }
             }
         }
@@ -2498,6 +2570,8 @@ public class BarsRetriever
     //---------------------//
     /**
      * Remove all non-full columns located on right side of staff left limit.
+     * <p>
+     * A column is kept if it lacks only the staves which do not go up to it.
      */
     private void purgePartialColumns ()
     {
@@ -2508,7 +2582,7 @@ public class BarsRetriever
             for (int i = iStart + 1; i < columns.size(); i++) {
                 final BarColumn column = columns.get(i);
 
-                if (!column.isFull()) {
+                if (!column.isFullWhereCovered()) {
                     logger.debug("Deleting partial {}", column);
 
                     // Delete this column, with its related peaks

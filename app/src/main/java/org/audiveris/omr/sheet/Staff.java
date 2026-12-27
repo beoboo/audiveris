@@ -603,6 +603,29 @@ public class Staff
         return distanceTo(point) <= 0;
     }
 
+    //--------//
+    // covers //
+    //--------//
+    /**
+     * Tell whether the staff goes up to the provided de-skewed abscissa.
+     *
+     * @param xDsk de-skewed abscissa
+     * @param skew global sheet skew
+     * @return true if the abscissa is within the staff left and right limits, or very close to them
+     */
+    public boolean covers (double xDsk,
+                           Skew skew)
+    {
+        final LineInfo line = getFirstLine();
+        final Point2D start = new Point2D.Double(left, line.yAt((double) left));
+        final Point2D stop = new Point2D.Double(right, line.yAt((double) right));
+
+        final double margin = constants.maxEndGap.getValue() * getSpecificInterline();
+
+        return ((skew.deskewed(start).getX() - margin) <= xDsk) //
+                && (xDsk <= (skew.deskewed(stop).getX() + margin));
+    }
+
     //------------//
     // distanceTo //
     //------------//
@@ -2395,6 +2418,10 @@ public class Staff
         private final Scale.Fraction definingPointSize = new Scale.Fraction(
                 0.05,
                 "Display width of a defining point");
+
+        private final Scale.Fraction maxEndGap = new Scale.Fraction(
+                1.0,
+                "Maximum gap between a staff end and an abscissa covered by the staff");
     }
 
     //--------------//

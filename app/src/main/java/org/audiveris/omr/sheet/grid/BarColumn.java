@@ -21,13 +21,13 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.grid;
 
+import org.audiveris.omr.sheet.Skew;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.util.HorizontalSide;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.TreeSet;
@@ -47,6 +47,9 @@ import java.util.TreeSet;
  * system right end, must be full.
  * <li>A column is said to be <b>fully-connected</b> when it is full and all its peaks are linked
  * by concrete connections. The system start column must be a fully-connected column.
+ * <li>The only exception is for a <b>partial</b> staff, which covers just a portion of the system
+ * width, for example the small staff of an <i>ossia</i>.
+ * It can be missing in a column, see {@link #isFullWhereCovered()}.
  * </ul>
  *
  * @author Hervé Bitteur
@@ -232,6 +235,58 @@ public class BarColumn
         return xDsk;
     }
 
+    //------------------------//
+    // isConnectedOnFullWidth //
+    //------------------------//
+    /**
+     * Report whether this column has a peak for each staff which covers the whole system width,
+     * and all these peaks are connected.
+     * <p>
+     * A partial staff may have no peak here, or a peak which is not connected (its link with the
+     * main staves is often a dotted line).
+     *
+     * @return true if so, with at least two staves of full width
+     */
+    public boolean isConnectedOnFullWidth ()
+    {
+        if (!isFullOnFullWidth()) {
+            return false;
+        }
+
+        int count = 0; // Number of full-width staves
+        int prev = -1; // Index of previous full-width staff
+
+        for (int i = 0; i < peaks.length; i++) {
+            if (isPartial(i)) {
+                continue;
+            }
+
+            if ((prev != -1) && ((prev != (i - 1)) || !isConnected(peaks[prev], peaks[i]))) {
+                return false;
+            }
+
+            prev = i;
+            count++;
+        }
+
+        return count > 1;
+    }
+
+    //-------------//
+    // isConnected //
+    //-------------//
+    private boolean isConnected (StaffPeak top,
+                                 StaffPeak bottom)
+    {
+        for (BarAlignment align : peakGraph.getAllEdges(top, bottom)) {
+            if (align instanceof BarConnection) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //--------//
     // isFull //
     //--------//
@@ -243,6 +298,35 @@ public class BarColumn
     public boolean isFull ()
     {
         return computeStatus();
+    }
+
+    //--------------------//
+    // isFullWhereCovered //
+    //--------------------//
+    /**
+     * Tell whether the only void rooms in this column are for staves which do not go up to it.
+     * <p>
+     * A partial staff cannot have all the barlines of the system.
+     *
+     * @return true if so, which is always the case for a full column
+     */
+    public boolean isFullWhereCovered ()
+    {
+        final Skew skew = system.getSheet().getSkew();
+
+        for (int i = 0; i < peaks.length; i++) {
+            final StaffPeak peak = peaks[i];
+
+            if (peak != null) {
+                if (peak.isBrace()) {
+                    return false;
+                }
+            } else if (system.getStaves().get(i).covers(getXDsk(), skew)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     //------------------//
@@ -259,27 +343,42 @@ public class BarColumn
             return false;
         }
 
-        boolean[] connected = new boolean[peaks.length - 1];
-        Arrays.fill(connected, false);
-
         for (int i = 0; i < (peaks.length - 1); i++) {
-            StaffPeak top = peaks[i];
-            StaffPeak bottom = peaks[i + 1];
-
-            for (BarAlignment align : peakGraph.getAllEdges(top, bottom)) {
-                if (align instanceof BarConnection) {
-                    connected[i] = true;
-                }
-            }
-        }
-
-        for (boolean bool : connected) {
-            if (!bool) {
+            if (!isConnected(peaks[i], peaks[i + 1])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    //-------------------//
+    // isFullOnFullWidth //
+    //-------------------//
+    /**
+     * Tell whether the column has a peak for each staff which covers the whole system width.
+     *
+     * @return true if so
+     */
+    public boolean isFullOnFullWidth ()
+    {
+        for (int i = 0; i < peaks.length; i++) {
+            final StaffPeak peak = peaks[i];
+
+            if ((peak != null) ? peak.isBrace() : !isPartial(i)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //-----------//
+    // isPartial //
+    //-----------//
+    private boolean isPartial (int index)
+    {
+        return system.isPartialStaff(system.getStaves().get(index));
     }
 
     //---------//
@@ -292,9 +391,35 @@ public class BarColumn
      */
     public boolean isStart ()
     {
-        final StaffPeak topPeak = peaks[0];
+        for (StaffPeak peak : peaks) {
+            if (peak != null) {
+                return peak.isStaffEnd(HorizontalSide.LEFT);
+            }
+        }
 
-        return (topPeak != null) && topPeak.isStaffEnd(HorizontalSide.LEFT);
+        return false;
+    }
+
+    //------------//
+    // removePeak //
+    //------------//
+    /**
+     * Remove a peak, leaving a void room for its staff.
+     *
+     * @param peak the peak to remove
+     */
+    public void removePeak (StaffPeak peak)
+    {
+        for (int i = 0; i < peaks.length; i++) {
+            if (peaks[i] == peak) {
+                peaks[i] = null;
+                peak.setColumn(null);
+            }
+        }
+
+        // Invalidate cached data
+        xDsk = null;
+        width = null;
     }
 
     //----------//

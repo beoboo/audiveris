@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sheet;
 
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.GlyphIndex;
@@ -60,6 +61,7 @@ import java.awt.Rectangle;
 import java.awt.geom.Area;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -98,6 +100,8 @@ public class SystemInfo
         implements Comparable<SystemInfo>
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(SystemInfo.class);
 
@@ -1509,6 +1513,21 @@ public class SystemInfo
         return indented;
     }
 
+    //----------------//
+    // isPartialStaff //
+    //----------------//
+    /**
+     * Report whether the provided staff covers just a portion of the system width, for example
+     * the small staff of an <i>ossia</i>.
+     *
+     * @param staff the staff to check
+     * @return true if the staff starts after, or stops before, the other staves
+     */
+    public boolean isPartialStaff (Staff staff)
+    {
+        return !reachesEnd(staff, LEFT) || !reachesEnd(staff, RIGHT);
+    }
+
     //--------------------//
     // isMeasureRestShape //
     //--------------------//
@@ -1755,6 +1774,25 @@ public class SystemInfo
 
         // System O--- Part
         parts.remove(part);
+    }
+
+    //------------//
+    // reachesEnd //
+    //------------//
+    /**
+     * Report whether the provided staff goes up to the system end on the provided side.
+     *
+     * @param staff the staff to check
+     * @param side  provided horizontal side
+     * @return true if so
+     */
+    public boolean reachesEnd (Staff staff,
+                               HorizontalSide side)
+    {
+        final int[] limits = staves.stream().mapToInt(s -> s.getAbscissa(side)).toArray();
+        final int maxGap = sheet.getScale().toPixels(constants.maxStaffEndGap);
+
+        return isAtEnd(staff.getAbscissa(side), limits, side, maxGap);
     }
 
     //-------------//
@@ -2129,6 +2167,29 @@ public class SystemInfo
 
     //~ Static Methods -----------------------------------------------------------------------------
 
+    //---------//
+    // isAtEnd //
+    //---------//
+    /**
+     * Report whether a staff limit is close to the farthest one in the system.
+     *
+     * @param limit  the staff limit
+     * @param limits limits of all staves in system, on the same side
+     * @param side   provided horizontal side
+     * @param maxGap maximum gap between the staff limit and the farthest one
+     * @return true if so
+     */
+    static boolean isAtEnd (int limit,
+                            int[] limits,
+                            HorizontalSide side,
+                            int maxGap)
+    {
+        final int end = (side == LEFT) ? Arrays.stream(limits).min().getAsInt()
+                : Arrays.stream(limits).max().getAsInt();
+
+        return Math.abs(limit - end) <= maxGap;
+    }
+
     //----------//
     // toString //
     //----------//
@@ -2154,5 +2215,18 @@ public class SystemInfo
         sb.append("]");
 
         return sb.toString();
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction maxStaffEndGap = new Scale.Fraction(
+                4.0,
+                "Maximum abscissa gap between staff end and system end");
     }
 }
