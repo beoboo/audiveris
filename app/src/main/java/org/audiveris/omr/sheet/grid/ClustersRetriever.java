@@ -28,6 +28,7 @@ import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Histogram;
 import org.audiveris.omr.run.Orientation;
 import static org.audiveris.omr.run.Orientation.HORIZONTAL;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.ProcessingSwitches;
 import org.audiveris.omr.sheet.Scale;
@@ -42,6 +43,8 @@ import org.audiveris.omr.util.Wrapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -278,6 +281,61 @@ public class ClustersRetriever
         }
 
         return bestDist;
+    }
+
+    //-------------------//
+    // brokenStaffOffset //
+    //-------------------//
+    /**
+     * Check whether the two provided clusters are portions of the same staff.
+     * <p>
+     * It may happen that a portion has got a ledger as its first or last line, while the staff line
+     * on the opposite side is missing.
+     * There is then an offset of one line between the two portions.
+     *
+     * @param one a cluster
+     * @param two another cluster
+     * @return the position in cluster one of the first line of cluster two, or null if the clusters
+     *         are not portions of the same staff
+     */
+    private Integer brokenStaffOffset (LineCluster one,
+                                       LineCluster two)
+    {
+        if (one.isOneLine() || (one.getSize() != two.getSize())) {
+            return null;
+        }
+
+        if ((one.getInterline() != getInterline()) || (two.getInterline() != getInterline())) {
+            return null;
+        }
+
+        final boolean oneFirst = one.getLeft() <= two.getLeft();
+        final LineCluster left = oneFirst ? one : two;
+        final LineCluster right = oneFirst ? two : one;
+        final double leftEnd = left.getRight();
+        final double rightStart = right.getLeft();
+        final double gap = rightStart - leftEnd;
+
+        if (gap > params.maxBrokenDx) {
+            return null;
+        }
+
+        // Compare ordinates in the middle of the gap, or in the middle of the overlap
+        final double xMid = (rightStart + Math.min(leftEnd, right.getRight())) / 2;
+        final double dy = two.getFirstOrdinateAt(xMid, params.slopeDx)
+                - one.getFirstOrdinateAt(xMid, params.slopeDx);
+        final int offset = (int) Math.rint(dy / getInterline());
+
+        // An offset can be trusted only if the portions are close enough
+        if ((Math.abs(offset) > 1) || ((offset != 0) && (gap > params.maxShiftedDx))) {
+            return null;
+        }
+
+        if ((offset != 0) && (Math.abs(dy - (offset * getInterline())) > params.maxMergeDy)) {
+            return null;
+        }
+
+        return isBlankInBetween(left, right) ? null : offset;
     }
 
     //-----------//
@@ -709,13 +767,14 @@ public class ClustersRetriever
         logger.debug("Following combs network");
 
         for (StaffFilament fil : allFilaments) {
-            Map<Integer, FilamentComb> combs = fil.getCombs();
+            // Work on a copy, since connecting filaments may add combs to this filament
+            List<FilamentComb> combs = new ArrayList<>(fil.getCombs().values());
 
             // Sequence of lines around the filament, indexed by relative pos
             Map<Integer, StaffFilament> lines = new TreeMap<>();
 
             // Loop on all combs this filament is involved in
-            for (FilamentComb comb : combs.values()) {
+            for (FilamentComb comb : combs) {
                 int posPivot = comb.getIndex(fil);
 
                 for (int pos = 0; pos < comb.getCount(); pos++) {
@@ -795,6 +854,87 @@ public class ClustersRetriever
         }
 
         return true;
+    }
+
+    //------------------//
+    // isBlankInBetween //
+    //------------------//
+    /**
+     * Check whether two clusters found side by side are separated by blank paper.
+     * <p>
+     * Between two staves, there is a vertical strip without any foreground pixel.
+     * Between two portions of the same staff, there are always some staff lines or the symbols that
+     * hide them.
+     *
+     * @param left  the cluster on left side
+     * @param right the cluster on right side
+     * @return true if there is a blank strip in between
+     */
+    private boolean isBlankInBetween (LineCluster left,
+                                      LineCluster right)
+    {
+        final int xMin = (int) Math.ceil(left.getRight());
+        final int xMax = (int) Math.floor(right.getLeft());
+        final int height = (left.getSize() - 1) * interlineScale.main;
+        final ByteProcessor buffer = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+        int blanks = 0;
+
+        for (int x = xMin; x <= xMax; x++) {
+            final LineCluster closest = ((x - xMin) < (xMax - x)) ? left : right;
+            final double y = closest.getFirstOrdinateAt(x, params.slopeDx);
+            final int yTop = Math.max(0, (int) Math.rint(y) - scale.getMaxFore());
+            final int yBottom = Math.min(
+                    buffer.getHeight() - 1,
+                    (int) Math.rint(y + height) + scale.getMaxFore());
+            boolean blank = true;
+
+            for (int iy = yTop; blank && (iy <= yBottom); iy++) {
+                blank = buffer.get(x, iy) != 0;
+            }
+
+            blanks = blank ? (blanks + 1) : 0;
+
+            if (blanks >= params.minBlankDx) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //---------------------//
+    // mergeBrokenClusters //
+    //---------------------//
+    /**
+     * Merge the clusters which are portions of the same staff.
+     * <p>
+     * On a page which is not flat, the slope of a staff varies along the staff, hence its portions
+     * cannot be compared via the sheet global slope.
+     * They are compared right where they meet, and only once they are fully expanded.
+     * <p>
+     * NOTA: Only the clusters with the same interline as this retriever are processed.
+     *
+     * @param clusters (input/output) the clusters to process
+     */
+    public void mergeBrokenClusters (List<LineCluster> clusters)
+    {
+        for (int i = 0; i < clusters.size(); i++) {
+            final LineCluster cluster = clusters.get(i);
+
+            for (int j = i + 1; j < clusters.size(); j++) {
+                final Integer offset = brokenStaffOffset(cluster, clusters.get(j));
+
+                if (offset != null) {
+                    logger.debug("Merging broken {} with {}", cluster, clusters.get(j));
+                    cluster.mergeWith(clusters.remove(j), offset);
+                    discardedFilaments.addAll(
+                            cluster.trim(
+                                    combSizes,
+                                    constants.minClusterTablatureLengthRatio.getValue()));
+                    j = i; // Recheck, since the cluster is now larger
+                }
+            }
+        }
     }
 
     //-------------------//
@@ -1420,6 +1560,22 @@ public class ClustersRetriever
                 1.0,
                 "Maximum center dy to merge two clusters");
 
+        private final Scale.Fraction maxBrokenDx = new Scale.Fraction(
+                20.0,
+                "Maximum dx between two portions of a broken staff");
+
+        private final Scale.Fraction maxShiftedDx = new Scale.Fraction(
+                10.0,
+                "Maximum dx between two portions of a broken staff, shifted by one line");
+
+        private final Scale.Fraction slopeDx = new Scale.Fraction(
+                4.0,
+                "Width used to measure the slope at a cluster end");
+
+        private final Scale.Fraction minBlankDx = new Scale.Fraction(
+                1.0,
+                "Minimum width of the blank strip between two staves side by side");
+
         private final Scale.Fraction clusterYMargin = new Scale.Fraction(
                 2,
                 "Rough margin around cluster ordinate");
@@ -1500,6 +1656,14 @@ public class ClustersRetriever
 
         final int maxMergeCenterDy;
 
+        final int maxBrokenDx;
+
+        final int maxShiftedDx;
+
+        final int slopeDx;
+
+        final int minBlankDx;
+
         final int clusterYMargin;
 
         final int combMinMargin;
@@ -1520,6 +1684,10 @@ public class ClustersRetriever
             maxExtrapolationDx = scale.toPixels(constants.maxExtrapolationDx);
             maxMergeDx = scale.toPixels(constants.maxMergeDx);
             maxMergeDxSingle = scale.toPixels(constants.maxMergeDxSingle);
+            maxBrokenDx = scale.toPixels(constants.maxBrokenDx);
+            maxShiftedDx = scale.toPixels(constants.maxShiftedDx);
+            slopeDx = scale.toPixels(constants.slopeDx);
+            minBlankDx = scale.toPixels(constants.minBlankDx);
 
             // Specific interline scaling
             maxExpandDy = interlineScale.toPixels(constants.maxExpandDy);

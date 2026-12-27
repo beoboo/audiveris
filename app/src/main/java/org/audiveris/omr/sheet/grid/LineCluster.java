@@ -216,6 +216,63 @@ public class LineCluster
         return lines.get(lines.firstKey());
     }
 
+    //--------------------//
+    // getFirstOrdinateAt //
+    //--------------------//
+    /**
+     * Report the ordinate of the first line at the provided abscissa, according to all the lines
+     * that are present at this abscissa.
+     *
+     * @param x the provided abscissa, within the cluster
+     * @return the first line ordinate
+     */
+    private double getFirstOrdinateAt (double x)
+    {
+        final int firstPos = lines.firstKey();
+        double sum = 0;
+        int count = 0;
+
+        for (Entry<Integer, StaffFilament> entry : lines.entrySet()) {
+            final StaffFilament line = entry.getValue();
+
+            if (line.isWithinRange(x)) {
+                sum += line.yAt(x) - ((entry.getKey() - firstPos) * interlineScale.main);
+                count++;
+            }
+        }
+
+        return (count > 0) ? (sum / count) : getFirstLine().yAt(x);
+    }
+
+    //--------------------//
+    // getFirstOrdinateAt //
+    //--------------------//
+    /**
+     * Report the ordinate of the first line at the provided abscissa, extrapolated from the closest
+     * cluster end if so needed.
+     *
+     * @param x       the provided abscissa, perhaps beyond the cluster ends
+     * @param slopeDx width used to measure the slope at cluster end
+     * @return the first line ordinate
+     */
+    public double getFirstOrdinateAt (double x,
+                                      double slopeDx)
+    {
+        final double left = getLeft();
+        final double right = getRight();
+
+        if ((x >= left) && (x <= right)) {
+            return getFirstOrdinateAt(x);
+        }
+
+        final double end = (x < left) ? left : right;
+        final double dx = Math.min(slopeDx, right - left);
+        final double inner = (x < left) ? (left + dx) : (right - dx);
+        final double y = getFirstOrdinateAt(end);
+
+        return y + (((x - end) * (getFirstOrdinateAt(inner) - y)) / (inner - end));
+    }
+
     //-------//
     // getId //
     //-------//
@@ -251,6 +308,20 @@ public class LineCluster
     public StaffFilament getLastLine ()
     {
         return lines.get(lines.lastKey());
+    }
+
+    //---------//
+    // getLeft //
+    //---------//
+    /**
+     * Report the abscissa of the first line start.
+     *
+     * @return the minimum abscissa among lines starts
+     */
+    public double getLeft ()
+    {
+        return lines.values().stream().mapToDouble(l -> l.getStartPoint().getX()).min()
+                .getAsDouble();
     }
 
     //----------//
@@ -355,6 +426,20 @@ public class LineCluster
     public int getSize ()
     {
         return lines.size();
+    }
+
+    //----------//
+    // getRight //
+    //----------//
+    /**
+     * Report the abscissa of the last line stop.
+     *
+     * @return the maximum abscissa among lines stops
+     */
+    public double getRight ()
+    {
+        return lines.values().stream().mapToDouble(l -> l.getStopPoint().getX()).max()
+                .getAsDouble();
     }
 
     //-----------//

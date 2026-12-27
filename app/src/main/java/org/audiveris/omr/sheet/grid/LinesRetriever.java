@@ -236,6 +236,13 @@ public class LinesRetriever
             allClusters.addAll(rescueClustersRetriever.getClusters());
         }
 
+        // Merge the portions of a broken staff, now that all of them are known
+        clustersRetriever.mergeBrokenClusters(allClusters);
+
+        if (smallClustersRetriever != null) {
+            smallClustersRetriever.mergeBrokenClusters(allClusters);
+        }
+
         // Discard false 1-line clusters
         purgeClusters(allClusters);
 
@@ -880,6 +887,67 @@ public class LinesRetriever
         }
     }
 
+    //------------------//
+    // followsNeighbors //
+    //------------------//
+    /**
+     * Check whether the provided filament is parallel to most of the filaments nearby.
+     * <p>
+     * Each neighbor counts for the length it shares with the filament.
+     *
+     * @param fil          the filament to check
+     * @param all          all the filaments of the sheet
+     * @param maxSlopeDiff maximum slope difference with a parallel neighbor
+     * @param maxRotation  maximum central rotation with respect to a parallel neighbor
+     * @return true if so
+     */
+    private boolean followsNeighbors (StaffFilament fil,
+                                      List<StaffFilament> all,
+                                      double maxSlopeDiff,
+                                      double maxRotation)
+    {
+        final Rectangle box = fil.getBounds();
+        box.grow(0, params.maxNeighborDy);
+
+        double total = 0;
+        double parallel = 0;
+
+        for (StaffFilament other : all) {
+            if ((other == fil) || !box.intersects(other.getBounds())) {
+                continue;
+            }
+
+            final double x1 = Math.max(fil.getStartPoint().getX(), other.getStartPoint().getX());
+            final double x2 = Math.min(fil.getStopPoint().getX(), other.getStopPoint().getX());
+            final double length = x2 - x1;
+
+            if (length < params.minNeighborDx) {
+                continue;
+            }
+
+            // Vertical distance between the filaments, at both ends and in the middle
+            final double xMid = (x1 + x2) / 2;
+            final double dy1 = other.yAt(x1) - fil.yAt(x1);
+            final double dy2 = other.yAt(x2) - fil.yAt(x2);
+            final double dyMid = other.yAt(xMid) - fil.yAt(xMid);
+
+            if (Math.abs(dyMid) > params.maxNeighborDy) {
+                continue;
+            }
+
+            final double slope = Math.abs(dy2 - dy1) / length;
+            final double sagitta = Math.abs(dyMid - ((dy1 + dy2) / 2));
+            final double rotation = 4 * Math.atan((2 * sagitta) / length);
+            total += length;
+
+            if ((slope <= maxSlopeDiff) && (rotation <= maxRotation)) {
+                parallel += length;
+            }
+        }
+
+        return (parallel > 0) && (parallel >= (params.minParallelRatio * total));
+    }
+
     //----------------//
     // getAllStickers //
     //----------------//
@@ -1495,6 +1563,95 @@ public class LinesRetriever
         return toRemove;
     }
 
+    //-------------//
+    // isSheetBent //
+    //-------------//
+    /**
+     * Check whether the page was bent on the scanner.
+     * <p>
+     * In that case, a significant part of the staff lines gets purged, although these filaments fit
+     * their neighbors much better than they fit a flat sheet.
+     * On a flat page, only a few purged filaments do so, like the beams of a group or some portions
+     * of nested slurs.
+     *
+     * @param purged the filaments purged as curved or sloped
+     * @param all    all the filaments of the sheet
+     * @return true if so
+     */
+    private boolean isSheetBent (List<StaffFilament> purged,
+                                 List<StaffFilament> all)
+    {
+        final List<StaffFilament> bent = new ArrayList<>();
+
+        for (StaffFilament fil : purged) {
+            final Point2D start = fil.getStartPoint();
+            final Point2D stop = fil.getStopPoint();
+            final double xMid = (start.getX() + stop.getX()) / 2;
+            final Point2D mid = new Point2D.Double(xMid, fil.yAt(xMid));
+
+            // Tolerances, half of the filament distance to a flat sheet
+            final double slope = Math.abs(LineUtil.getSlope(start, stop) - globalSlope) / 2;
+            final double rotation = LineUtil.rotation(start, stop, mid) / 2;
+
+            if (followsNeighbors(
+                    fil,
+                    all,
+                    Math.max(params.maxSlopeDiff, Math.min(slope, params.maxNeighborSlopeDiff)),
+                    Math.max(
+                            params.maxFilamentRotation,
+                            Math.min(rotation, params.maxNeighborRotation)))) {
+                bent.add(fil);
+            }
+        }
+
+        final double ratio = totalLength(bent) / (double) totalLength(all);
+        logger.debug("Bent filaments: {} ratio: {}", bent.size(), ratio);
+
+        return ratio >= params.minBentRatio;
+    }
+
+    //--------------------------//
+    // restoreParallelFilaments //
+    //--------------------------//
+    /**
+     * If the page was not flat on the scanner, take back the filaments that were purged as curved
+     * or sloped, but which are parallel to most of the filaments nearby.
+     * <p>
+     * The sheet slope is a global value. When the page was not flat, the slope varies along each
+     * staff, and all the lines of the staff bend together.
+     * On the contrary, a beam or a slur does not follow the staff lines around it.
+     */
+    private void restoreParallelFilaments ()
+    {
+        final List<StaffFilament> purged = new ArrayList<>(curvedFilaments);
+        purged.addAll(slopedFilaments);
+
+        final List<StaffFilament> all = new ArrayList<>(filaments);
+        all.addAll(purged);
+
+        if (!isSheetBent(purged, all)) {
+            return;
+        }
+
+        final List<StaffFilament> restored = new ArrayList<>();
+
+        for (StaffFilament fil : purged) {
+            if (followsNeighbors(
+                    fil,
+                    all,
+                    params.maxNeighborSlopeDiff,
+                    params.maxNeighborRotation)) {
+                restored.add(fil);
+            }
+        }
+
+        logger.debug("Restored parallel filaments: {}", restored.size());
+        curvedFilaments.removeAll(restored);
+        slopedFilaments.removeAll(restored);
+        filaments.addAll(restored);
+        Collections.sort(filaments, Compounds.byReverseLength(HORIZONTAL));
+    }
+
     //-----------------------//
     // rescueSlopedFilaments //
     //-----------------------//
@@ -1901,6 +2058,9 @@ public class LinesRetriever
             // Purge sloped filaments
             slopedFilaments = purgeSlopedFilaments();
 
+            // Take back the purged filaments that simply follow the lines around them
+            restoreParallelFilaments();
+
             // Retrieve regular patterns of filaments and pack them into clusters
             watch.start("clustersRetriever");
             clustersRetriever = new ClustersRetriever(sheet, 1, filaments);
@@ -2009,6 +2169,26 @@ public class LinesRetriever
         final double x1 = x - (dir * dx);
 
         return (fil.yAt(x) - fil.yAt(x1)) / (x - x1);
+    }
+
+    //-------------//
+    // totalLength //
+    //-------------//
+    /**
+     * Report the cumulated horizontal length of the provided filaments.
+     *
+     * @param fils the filaments to measure
+     * @return the sum of their lengths
+     */
+    private int totalLength (List<StaffFilament> fils)
+    {
+        int total = 0;
+
+        for (StaffFilament fil : fils) {
+            total += fil.getLength(HORIZONTAL);
+        }
+
+        return total;
     }
 
     //-----//
@@ -2160,6 +2340,32 @@ public class LinesRetriever
         private final Scale.Fraction minLengthForSlopeCheck = new Scale.Fraction(
                 4.0,
                 "Minimum filament length for strict slope check");
+
+        private final Scale.Fraction minNeighborDx = new Scale.Fraction(
+                2.0,
+                "Minimum common length between a filament and a neighbor");
+
+        private final Scale.Fraction maxNeighborDy = new Scale.Fraction(
+                4.5,
+                "Maximum vertical distance between a filament and its neighbors");
+
+        private final Constant.Double maxNeighborSlopeDiff = new Constant.Double(
+                "radians",
+                0.05,
+                "Maximum delta slope between a filament and its neighbors");
+
+        private final Constant.Double maxNeighborRotation = new Constant.Double(
+                "radians",
+                0.2,
+                "Maximum central rotation between a filament and its neighbors");
+
+        private final Constant.Ratio minBentRatio = new Constant.Ratio(
+                0.035,
+                "Minimum ratio of purged but parallel filaments in a bent sheet");
+
+        private final Constant.Ratio minParallelRatio = new Constant.Ratio(
+                0.5,
+                "Minimum ratio of parallel neighbors for a filament to be restored");
 
         private final Scale.Fraction minRescuedSlopedLength = new Scale.Fraction(
                 8.0,
@@ -2359,6 +2565,18 @@ public class LinesRetriever
 
         final int minLengthForSlopeCheck;
 
+        final int minNeighborDx;
+
+        final int maxNeighborDy;
+
+        final double maxNeighborSlopeDiff;
+
+        final double maxNeighborRotation;
+
+        final double minParallelRatio;
+
+        final double minBentRatio;
+
         final int minRescuedSlopedLength;
 
         final double maxRescuedSlopeDiff;
@@ -2404,6 +2622,12 @@ public class LinesRetriever
             patternJitter = scale.toPixels(constants.patternJitter);
             minRadius = scale.toPixels(constants.minRadius);
             minLengthForSlopeCheck = scale.toPixels(constants.minLengthForSlopeCheck);
+            minNeighborDx = scale.toPixels(constants.minNeighborDx);
+            maxNeighborDy = scale.toPixels(constants.maxNeighborDy);
+            maxNeighborSlopeDiff = constants.maxNeighborSlopeDiff.getValue();
+            maxNeighborRotation = constants.maxNeighborRotation.getValue();
+            minParallelRatio = constants.minParallelRatio.getValue();
+            minBentRatio = constants.minBentRatio.getValue();
             minRescuedSlopedLength = scale.toPixels(constants.minRescuedSlopedLength);
             maxRescuedSlopeDiff = constants.maxRescuedSlopeDiff.getValue();
             maxStickerConnectionLength = scale.toPixels(constants.maxStickerConnectionLength);
