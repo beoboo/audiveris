@@ -122,8 +122,8 @@ public class WedgesBuilder
                         // Check compatibility
                         GradeImpacts impacts = computeImpacts(s1, s2, rev);
 
-                        if ((impacts != null) && (impacts.getGrade() >= WedgeInter.getMinGrade())) {
-                            createWedgeInter(s1, s2, rev, impacts);
+                        if ((impacts != null) && (impacts.getGrade() >= WedgeInter.getMinGrade())
+                                && (createWedgeInter(s1, s2, rev, impacts) != null)) {
                             segments.remove(s1);
                             segments.remove(s2);
                             index--;
@@ -237,6 +237,13 @@ public class WedgesBuilder
         /* For a wedge, we can restrict the containing systems as just the closest one. */
         Point2D refPoint = (shape == Shape.CRESCENDO) ? l1.getP1() : l1.getP2();
         Staff staff = sheet.getStaffManager().getClosestStaff(refPoint);
+
+        if (staff == null) {
+            logger.debug("No staff close to wedge {}", box);
+
+            return null;
+        }
+
         staff.getSystem().getSig().addVertex(inter);
 
         // Build the underlying glyph as the compound of the two segments glyphs

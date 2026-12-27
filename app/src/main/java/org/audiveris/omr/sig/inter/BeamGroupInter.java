@@ -540,7 +540,12 @@ public class BeamGroupInter
 
         for (AbstractBeamInter beam : getBeams()) {
             for (AbstractChordInter chord : beam.getChords()) {
-                measureSet.add(chord.getMeasure());
+                final Measure measure = chord.getMeasure();
+
+                // No measure for a chord located outside its staff limits
+                if (measure != null) {
+                    measureSet.add(measure);
+                }
             }
         }
 

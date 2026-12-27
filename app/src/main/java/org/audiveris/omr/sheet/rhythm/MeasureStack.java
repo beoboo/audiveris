@@ -1455,6 +1455,11 @@ public class MeasureStack
     public double getXOffset (Point2D point,
                               List<Staff> stavesAround)
     {
+        if (stavesAround.isEmpty()) {
+            // Point outside of all staff areas, for example near short staves side by side
+            return getXOffset(point, system.getFirstStaff());
+        }
+
         Staff staff1 = stavesAround.get(0);
         Measure measure1 = getMeasureAt(staff1);
         Point2D left1 = measure1.getSidePoint(HorizontalSide.LEFT, staff1);

@@ -141,6 +141,10 @@ public class SlurInter
             Staff staff1 = system.getClosestStaff(end);
             MeasureStack stack = system.getStackAt(end);
 
+            if (staff1 == null) {
+                return false; // Slur end is far from all staves of the system
+            }
+
             // Case where the end point is beyond staff right limit
             if (stack == null && end.getX() >= staff1.getAbscissa(RIGHT)) {
                 return true;

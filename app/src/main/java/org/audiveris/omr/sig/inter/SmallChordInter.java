@@ -200,6 +200,10 @@ public class SmallChordInter
     {
         if (staff == null) {
             staff = system.getClosestStaff(headCenter);
+
+            if (staff == null) {
+                return null; // Too far from any staff
+            }
         }
 
         final Scale scale = system.getSheet().getScale();

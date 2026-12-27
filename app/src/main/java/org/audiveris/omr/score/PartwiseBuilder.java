@@ -1632,8 +1632,10 @@ public class PartwiseBuilder
                             part,
                             part.getFirstStaff());
 
-                    for (Inter marker : topBarline.getRelatedInters(MarkerBarRelation.class)) {
-                        processMarker((MarkerInter) marker);
+                    if (topBarline != null) {
+                        for (Inter marker : topBarline.getRelatedInters(MarkerBarRelation.class)) {
+                            processMarker((MarkerInter) marker);
+                        }
                     }
                 }
             }

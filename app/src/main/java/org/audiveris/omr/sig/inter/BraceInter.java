@@ -185,8 +185,10 @@ public class BraceInter
                     final Staff staff1 = system.getClosestStaff(new Point(xRight, box.y));
                     final Staff staff2 = system.getClosestStaff(
                             new Point(xRight, (box.y + box.height) - 1));
-                    final int y1 = staff1.getFirstLine().yAt(xRight);
-                    final int y2 = staff2.getLastLine().yAt(xRight);
+                    // No staff close to a brace end: keep the end of brace glyph
+                    final int y1 = (staff1 != null) ? staff1.getFirstLine().yAt(xRight) : box.y;
+                    final int y2 = (staff2 != null) ? staff2.getLastLine().yAt(xRight)
+                            : ((box.y + box.height) - 1);
                     bounds = new Rectangle(box.x, y1, box.width, y2 - y1 + 1);
                 } catch (Exception ex) {
                     logger.warn(ct.trans("error.in.for", "getBounds", this, ex), ex);

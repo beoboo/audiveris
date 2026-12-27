@@ -23,6 +23,7 @@ package org.audiveris.omr.sheet;
 
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.sheet.rhythm.RhythmsStep;
+import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.InterEnsemble;
 import org.audiveris.omr.sig.inter.Inters;
@@ -172,6 +173,9 @@ public class SheetReduction
     //-----------------//
     /**
      * Report all inters of provided system whose center lies within provided area.
+     * <p>
+     * Barlines are not considered, because they define the measures of their system.
+     * Their center can be found in this area when short staves are printed side by side.
      *
      * @param system containing system
      * @param area   provided area
@@ -183,8 +187,8 @@ public class SheetReduction
         List<Inter> found = new ArrayList<>();
 
         for (Inter inter : system.getSig().vertexSet()) {
-            if ((inter != null) && !inter.isRemoved() && !(inter instanceof InterEnsemble) && area
-                    .contains(inter.getCenter())) {
+            if ((inter != null) && !inter.isRemoved() && !(inter instanceof InterEnsemble)
+                    && !(inter instanceof BarlineInter) && area.contains(inter.getCenter())) {
                 found.add(inter);
             }
         }
