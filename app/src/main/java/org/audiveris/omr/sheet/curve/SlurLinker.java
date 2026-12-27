@@ -419,6 +419,7 @@ public class SlurLinker
      * pair of links if any.
      * <ul>
      * <li>The same chord (including mirror) cannot belong to both areas.</li>
+     * <li>The same head, perhaps shared by two chords, cannot be linked on both sides.</li>
      * <li>Left and right chords must differ enough in abscissa.</li>
      * <li>To be really accepted, a chord candidate must contain a head suitable to be linked on
      * proper slur side.</li>
@@ -549,6 +550,12 @@ public class SlurLinker
 
             if ((leftMirror != null) && (leftMirror == rightLink.getChord())) {
                 logger.debug("{} chord and its mirror linked by the same slur!", slur);
+
+                return null;
+            }
+
+            if (leftLink.partner == rightLink.partner) {
+                logger.debug("{} same head linked on both sides!", slur);
 
                 return null;
             }
