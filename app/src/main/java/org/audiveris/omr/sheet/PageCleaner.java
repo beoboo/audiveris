@@ -72,11 +72,17 @@ import static java.awt.BasicStroke.CAP_SQUARE;
 import static java.awt.BasicStroke.JOIN_MITER;
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Stroke;
 import java.awt.geom.Area;
 import java.awt.geom.Point2D;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Class <code>PageCleaner</code> erases selected inter instances on the provided graphics
@@ -209,6 +215,55 @@ public abstract class PageCleaner
     private int enlarged (int pointSize)
     {
         return (int) Math.rint(pointSize * constants.enlargementRatio.getValue());
+    }
+
+    //-----------------//
+    // eraseFalseHeads //
+    //-----------------//
+    /**
+     * Erase from image the fingering digits that were taken for heads in the provided system.
+     * <p>
+     * A digit is higher than a head, so all the ink connected to the false head is erased, within
+     * the size of a digit. Otherwise, the remaining piece of digit could be taken for a rest.
+     *
+     * @param system the system to process
+     */
+    protected void eraseFalseHeads (SystemInfo system)
+    {
+        final Scale scale = sheet.getScale();
+        final int dx = scale.toPixels(constants.digitHoriMargin);
+        final int dy = scale.toPixels(constants.digitVertMargin);
+
+        for (HeadInter head : system.getFalseHeads()) {
+            final Rectangle headBox = head.getBounds();
+            final Rectangle box = new Rectangle(headBox);
+            box.grow(dx, dy);
+
+            final Rectangle limits = box.intersection(
+                    new Rectangle(0, 0, buffer.getWidth(), buffer.getHeight()));
+            final Set<Point> points = new HashSet<>();
+            final Deque<Point> toVisit = new ArrayDeque<>();
+
+            for (int y = headBox.y; y < (headBox.y + headBox.height); y++) {
+                for (int x = headBox.x; x < (headBox.x + headBox.width); x++) {
+                    toVisit.add(new Point(x, y));
+                }
+            }
+
+            while (!toVisit.isEmpty()) {
+                final Point p = toVisit.remove();
+
+                if (limits.contains(p) && (buffer.get(p.x, p.y) < 255) && points.add(p)) {
+                    for (int iy = -1; iy <= 1; iy++) {
+                        for (int ix = -1; ix <= 1; ix++) {
+                            toVisit.add(new Point(p.x + ix, p.y + iy));
+                        }
+                    }
+                }
+            }
+
+            points.forEach(p -> g.fillRect(p.x, p.y, 1, 1));
+        }
     }
 
     //-------------------//
@@ -600,6 +655,14 @@ public abstract class PageCleaner
         private final Constant.Ratio enlargementRatio = new Constant.Ratio(
                 1.1,
                 "Size augmentation to use with eraser music font");
+
+        private final Scale.Fraction digitHoriMargin = new Scale.Fraction(
+                0.2,
+                "Horizontal margin around a false head to erase the whole digit");
+
+        private final Scale.Fraction digitVertMargin = new Scale.Fraction(
+                0.9,
+                "Vertical margin around a false head to erase the whole digit");
 
         private final Scale.Fraction lineMargin = new Scale.Fraction(
                 0.1,

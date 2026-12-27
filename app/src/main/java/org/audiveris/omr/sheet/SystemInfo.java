@@ -42,6 +42,7 @@ import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.SigListener;
 import org.audiveris.omr.sig.inter.FermataInter;
+import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LyricLineInter;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
@@ -174,6 +175,9 @@ public class SystemInfo
 
     /** Its corresponding soft reference. */
     private SystemRef systemRef;
+
+    /** Heads found to be false ones, their ink must not be taken for a text or a symbol. */
+    private final List<HeadInter> falseHeads = new ArrayList<>();
 
     /** Rests purged because of their low grade, that the rhythm may put back. */
     private final List<RestInter> purgedRests = new ArrayList<>();
@@ -562,6 +566,21 @@ public class SystemInfo
     public int getDeltaY ()
     {
         return deltaY;
+    }
+
+    //---------------//
+    // getFalseHeads //
+    //---------------//
+    /**
+     * Report the heads that were found to be false ones, typically fingering digits.
+     * <p>
+     * Their ink is erased before the retrieval of texts and symbols, as the ink of true heads.
+     *
+     * @return the live list of false heads, populated in REDUCTION step (and not saved on disk)
+     */
+    public List<HeadInter> getFalseHeads ()
+    {
+        return falseHeads;
     }
 
     //--------------//

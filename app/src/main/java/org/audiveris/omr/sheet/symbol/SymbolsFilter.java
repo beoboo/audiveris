@@ -519,6 +519,9 @@ public class SymbolsFilter
                     }
                 }
 
+                // The false heads are fingering digits rather than symbols
+                eraseFalseHeads(system);
+
                 // Simply erase the strongs
                 strongs.forEach(inter -> inter.accept(this));
 

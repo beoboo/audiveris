@@ -31,6 +31,7 @@ import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -97,6 +98,8 @@ import org.audiveris.omr.util.VerticalSide;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -726,6 +729,75 @@ public class SigReducer
                     }
 
                     break;
+                }
+            }
+        }
+
+        return modifs;
+    }
+
+    //--------------------//
+    // checkDetachedHeads //
+    //--------------------//
+    /**
+     * Remove the heads that are linked to a stem which actually does not reach them.
+     * <p>
+     * A fingering digit printed right above or below a note can be taken for a head, with a rather
+     * poor grade, and linked to the stem of the note.
+     * In a chord, the ink of the stem goes from one head to the next one, but there is some white
+     * between a note and its fingering.
+     * <p>
+     * In a worn print, a stem may be broken between two heads. This is why, among the last two heads
+     * at stem end, only the poorer one is removed, and only if its grade is not good while the other
+     * one is well printed.
+     * If its grade is really poor beside a good one, the white can even be partly within the bounds
+     * of the heads, since a digit can be higher or lower than the head it was taken for.
+     * <p>
+     * A head with a stem of its own on the other side is a note of another voice.
+     *
+     * @return the count of modifications done
+     */
+    private int checkDetachedHeads ()
+    {
+        logger.debug("S#{} checkDetachedHeads", system.getId());
+
+        final double maxGrade = constants.maxDetachedHeadGrade.getValue();
+        final double poorGrade = constants.maxPoorHeadGrade.getValue();
+        final double minNextGrade = constants.minNextHeadGrade.getValue();
+        int modifs = 0;
+
+        for (Inter inter : sig.inters(Shape.STEM)) {
+            final StemInter stem = (StemInter) inter;
+            final List<HeadInter> heads = new ArrayList<>(stem.getHeads());
+            Collections.sort(heads, Inters.byCenterOrdinate);
+
+            final int last = heads.size() - 1;
+
+            if (last < 1) {
+                continue;
+            }
+
+            for (int[] pair : new int[][] { { 0, 1 }, { last, last - 1 } }) {
+                final HeadInter end = heads.get(pair[0]);
+                final HeadInter next = heads.get(pair[1]);
+
+                if ((end.getGrade() < maxGrade) && (end.getGrade() < next.getGrade()) //
+                        && (next.getGrade() >= minNextGrade) //
+                        && !end.getShape().isPercussion() //
+                        && isStemBroken(
+                                stem,
+                                end,
+                                next,
+                                (end.getGrade() < poorGrade) && (next.getGrade() >= maxGrade)) //
+                        && !hasOtherStem(end, next)) {
+                    if (end.isVip() || stem.isVip()) {
+                        logger.info("VIP deleting {} detached from {}", end, stem);
+                    }
+
+                    removeFalseHead(end);
+                    modifs++;
+
+                    break; // The heads of this stem have changed
                 }
             }
         }
@@ -1972,6 +2044,108 @@ public class SigReducer
                 .getIntegerPitch());
     }
 
+    //--------//
+    // hasInk //
+    //--------//
+    /**
+     * Report whether there is some ink at the provided point, or very close to it horizontally.
+     *
+     * @param xStem abscissa of a stem line
+     * @param y     ordinate
+     * @return true if so
+     */
+    private boolean hasInk (int xStem,
+                            int y)
+    {
+        final ByteProcessor ink = system.getSheet().getPicture().getSource(
+                Picture.SourceKey.BINARY);
+        final int margin = scale.toPixels(constants.stemInkMargin);
+
+        if ((y < 0) || (y >= ink.getHeight())) {
+            return false;
+        }
+
+        final int xMax = Math.min(xStem + margin, ink.getWidth() - 1);
+
+        for (int x = Math.max(0, xStem - margin); x <= xMax; x++) {
+            if (ink.get(x, y) == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //--------------//
+    // hasOtherStem //
+    //--------------//
+    /**
+     * Report whether the end head seems to have a stem of its own, that goes away from the next
+     * head, whether or not this other stem was found.
+     *
+     * @param end  the head at stem end
+     * @param next the next head on the same stem
+     * @return true if so
+     */
+    private boolean hasOtherStem (HeadInter end,
+                                  HeadInter next)
+    {
+        final Rectangle box = end.getBounds();
+        final boolean up = box.y < next.getBounds().y;
+        // A stem up is on the right side of its head, a stem down is on the left side
+        final int xStem = up ? ((box.x + box.width) - 1) : box.x;
+        final int minLength = scale.toPixels(constants.minOtherStemLength);
+        int y = up ? (box.y - 1) : (box.y + box.height);
+
+        for (int i = 0; i < minLength; i++) {
+            if (!hasInk(xStem, y)) {
+                return false;
+            }
+
+            y += up ? (-1) : 1;
+        }
+
+        return true;
+    }
+
+    //--------------//
+    // isStemBroken //
+    //--------------//
+    /**
+     * Report whether there is some white on the stem line between two heads.
+     *
+     * @param stem the stem both heads are linked to
+     * @param one  a head
+     * @param two  another head
+     * @param wide true to look from head center to head center, false to look only between heads
+     * @return true if so
+     */
+    private boolean isStemBroken (StemInter stem,
+                                  HeadInter one,
+                                  HeadInter two,
+                                  boolean wide)
+    {
+        final Rectangle box1 = one.getBounds();
+        final Rectangle box2 = two.getBounds();
+        final Rectangle upper = (box1.y <= box2.y) ? box1 : box2;
+        final Rectangle lower = (upper == box1) ? box2 : box1;
+        final Line2D line = stem.getMedian();
+        final int minGap = scale.toPixels(constants.minStemGap);
+        final int yMin = wide ? (upper.y + (upper.height / 2)) : (upper.y + upper.height);
+        final int yMax = wide ? (lower.y + (lower.height / 2)) : lower.y;
+        int gap = 0;
+
+        for (int y = yMin; y < yMax; y++) {
+            gap = hasInk((int) Math.rint(LineUtil.xAtY(line, y)), y) ? 0 : (gap + 1);
+
+            if (gap >= minGap) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //-----------------------//
     // ledgerHasHeadOrLedger //
     //-----------------------//
@@ -2262,6 +2436,7 @@ public class SigReducer
      */
     public void reduceFoundations ()
     {
+        system.getFalseHeads().clear();
         reduce(new AdapterForFoundations());
     }
 
@@ -2388,6 +2563,33 @@ public class SigReducer
     //        return false;
     //    }
     //
+    //-----------------//
+    // removeFalseHead //
+    //-----------------//
+    /**
+     * Remove a false head, and shorten its stem if the head was at stem end.
+     * <p>
+     * Otherwise, the stem would go beyond the next head. Since a stem with no beam gets its
+     * direction from the head at its end, it would have no direction and be deleted.
+     *
+     * @param head the head to remove
+     */
+    private void removeFalseHead (HeadInter head)
+    {
+        final Map<StemInter, Integer> dirs = new LinkedHashMap<>();
+        head.getStems().forEach(stem -> dirs.put(stem, stem.computeDirection()));
+
+        head.remove();
+        system.getFalseHeads().add(head); // Its ink is no text and no symbol
+
+        dirs.forEach( (stem,
+                       dir) -> {
+            if (dir != 0) {
+                stem.refineHeadEnd(dir);
+            }
+        });
+    }
+
     //-------------//
     // relinkHeads //
     //-------------//
@@ -2643,6 +2845,10 @@ public class SigReducer
             reduced.addAll(sig.reduceExclusions());
             deleted.addAll(contextualizeAndPurge());
 
+            // Once the candidate heads are down to one per location
+            modifs += checkDetachedHeads();
+            deleted.addAll(contextualizeAndPurge());
+
             //
             //            modifs += checkStemsLengths();
             //            deleted.addAll(contextualizeAndPurge());
@@ -2745,6 +2951,30 @@ public class SigReducer
         private final Constant.Ratio minBarlineHeadGrade = new Constant.Ratio(
                 0.3,
                 "Minimum grade of a void head to accept its stem on a barline");
+
+        private final Constant.Ratio maxDetachedHeadGrade = new Constant.Ratio(
+                0.7,
+                "Maximum grade of a head to be removed when its stem does not reach it");
+
+        private final Constant.Ratio minNextHeadGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade of the next head to rely on the white gap in their stem");
+
+        private final Constant.Ratio maxPoorHeadGrade = new Constant.Ratio(
+                0.5,
+                "Maximum grade of a head taken for really poor beside a good one");
+
+        private final Scale.Fraction minOtherStemLength = new Scale.Fraction(
+                1.5,
+                "Minimum vertical ink beyond a head to assume this head has another stem");
+
+        private final Scale.Fraction minStemGap = new Scale.Fraction(
+                0.2,
+                "Minimum white gap between two heads on a broken stem");
+
+        private final Scale.Fraction stemInkMargin = new Scale.Fraction(
+                0.2,
+                "Abscissa margin when looking for ink along a stem line");
 
         private final Constant.Double maxOuterHookGap = new Constant.Double(
                 "interlines",

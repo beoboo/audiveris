@@ -792,6 +792,17 @@ public class StemInter
      */
     public void refineHeadEnd ()
     {
+        refineHeadEnd(computeDirection());
+    }
+
+    /**
+     * Using the last head on stem, refine the precise location of stem head end,
+     * when stem direction is already known.
+     *
+     * @param dir stem direction from head to tail (-1 for stem up, +1 for stem down)
+     */
+    public void refineHeadEnd (int dir)
+    {
         final List<HeadInter> heads = new ArrayList<>(getHeads());
 
         if (heads.isEmpty()) {
@@ -799,7 +810,6 @@ public class StemInter
         }
 
         Collections.sort(heads, Inters.byCenterOrdinate);
-        final int dir = computeDirection(); // From head to tail
         final VerticalSide vSide = (dir > 0) ? BOTTOM : TOP;
         final HeadInter head = (dir > 0) ? heads.get(0) : heads.get(heads.size() - 1);
         final HeadStemRelation rel = (HeadStemRelation) sig.getRelation(

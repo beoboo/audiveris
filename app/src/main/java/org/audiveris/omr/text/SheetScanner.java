@@ -359,10 +359,14 @@ public class SheetScanner
                     }
                 }
 
+                // The false heads are fingering digits rather than texts
+                eraseFalseHeads(system);
+
                 // Erase the inters
                 for (Inter inter : erased) {
                     inter.accept(this);
                 }
+
 
                 // Erase the core area of each staff
                 for (Staff staff : system.getStaves()) {
