@@ -23,10 +23,15 @@ package org.audiveris.omr.sheet.symbol;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.score.Page;
+import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.PartBarline;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.clef.ResidualClefBuilder;
+import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.rhythm.MeasureFiller;
+import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.WeakRests;
 import org.audiveris.omr.sig.BeamHeadCleaner;
 import org.audiveris.omr.sig.SigReducer;
@@ -35,6 +40,7 @@ import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.LyricItemInter;
 import org.audiveris.omr.sig.inter.SentenceInter;
 import org.audiveris.omr.sig.inter.SlurInter;
+import org.audiveris.omr.sig.inter.StaffBarlineInter;
 import org.audiveris.omr.sig.inter.TremoloInter;
 import org.audiveris.omr.sig.inter.WordInter;
 import org.audiveris.omr.sig.ui.AdditionTask;
@@ -50,6 +56,7 @@ import org.audiveris.omr.util.StopWatch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -105,6 +112,11 @@ public class LinksStep
                              Void context)
         throws StepException
     {
+        // Some measures may have been merged
+        for (Page page : sheet.getPages()) {
+            page.numberMeasures();
+        }
+
         // Discard the specks taken for augmentation dots, by comparison with all dots of the sheet,
         // now that the weak dots are gone
         new SpeckDots(sheet).process();
@@ -149,6 +161,9 @@ public class LinksStep
         final WeakRests weakRests = new WeakRests(system);
         new SigReducer(system, true).reduceLinks();
         weakRests.process();
+
+        // Merge the measures that were separated by a barline which has just been discarded
+        mergeOpenMeasures(system);
 
         // Aggregate tremolos whenever needed
         TremoloInter.aggregate(system);
@@ -215,6 +230,50 @@ public class LinksStep
         }
     }
 
+    //-------------//
+    // isDiscarded //
+    //-------------//
+    /**
+     * Tell whether the barline which ended the provided stack has been removed from all staves.
+     *
+     * @param stack the measure stack to check
+     * @return true if so, false if the barline is still there or if there was no barline
+     */
+    private boolean isDiscarded (MeasureStack stack)
+    {
+        for (Measure measure : stack.getMeasures()) {
+            if (!isDiscarded(measure.getRightPartBarline())) {
+                return false;
+            }
+        }
+
+        return !stack.getMeasures().isEmpty();
+    }
+
+    //-------------//
+    // isDiscarded //
+    //-------------//
+    /**
+     * Tell whether the provided part barline has been removed from all staves of the part.
+     *
+     * @param partBarline the barline to check, perhaps null
+     * @return true if so, false if the barline is still there or if there was no barline
+     */
+    private boolean isDiscarded (PartBarline partBarline)
+    {
+        if (partBarline == null) {
+            return false;
+        }
+
+        for (StaffBarlineInter staffBar : partBarline.getStaffBarlines()) {
+            if (!staffBar.isRemoved()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     //--------------//
     // isImpactedBy //
     //--------------//
@@ -222,6 +281,46 @@ public class LinksStep
     public boolean isImpactedBy (Class<?> classe)
     {
         return isImpactedBy(classe, impactingClasses);
+    }
+
+    //-------------------//
+    // mergeOpenMeasures //
+    //-------------------//
+    /**
+     * Merge each measure whose right barline has been discarded with the measure on its right.
+     * <p>
+     * Measures are built before symbols are recognized. If the vertical stroke of a symbol was
+     * taken for a barline, the final reduction can discard this barline for the symbol.
+     *
+     * @param system the system to process
+     */
+    private void mergeOpenMeasures (SystemInfo system)
+    {
+        for (Part part : system.getParts()) {
+            if (isDiscarded(part.getLeftPartBarline())) {
+                part.setLeftPartBarline(null); // The part starts with its staves
+            }
+        }
+
+        for (MeasureStack stack : new ArrayList<>(system.getStacks())) {
+            if (!system.getStacks().contains(stack)) {
+                continue; // Already merged with a stack on the left
+            }
+
+            while (isDiscarded(stack)) {
+                final MeasureStack next = stack.getNextSibling();
+                logger.info("{}Barline discarded at the end of {}", system.getLogPrefix(), stack);
+
+                for (Measure measure : stack.getMeasures()) {
+                    measure.setRightPartBarline(null);
+                }
+
+                if (next != null) {
+                    stack.mergeWithRight(next);
+                    system.removeStack(next);
+                }
+            }
+        }
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
