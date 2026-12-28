@@ -33,6 +33,7 @@ import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.Inters.ClassPredicate;
 import org.audiveris.omr.sig.inter.Inters.ClassesPredicate;
+import org.audiveris.omr.sig.inter.StaffBarlineInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.relation.Exclusion;
 import org.audiveris.omr.sig.relation.Exclusion.ExclusionCause;
@@ -505,6 +506,13 @@ public class SIGraph
             // A bar connector stands as long as the two bar lines it connects do
             if ((inter instanceof BarConnectorInter) && ((BarConnectorInter) inter)
                     .isVouchedByBars()) {
+                continue;
+            }
+
+            // A staff bar line stands as long as its bar lines do: these support one another from
+            // staff to staff, but nothing supports the staff bar line, used by the measures
+            if ((inter instanceof StaffBarlineInter) && !((StaffBarlineInter) inter).getMembers()
+                    .isEmpty()) {
                 continue;
             }
 

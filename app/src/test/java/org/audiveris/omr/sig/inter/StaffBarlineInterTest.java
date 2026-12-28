@@ -21,9 +21,24 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.run.RunTable;
+import org.audiveris.omr.sheet.Book;
+import org.audiveris.omr.sheet.Sheet;
+import org.audiveris.omr.sheet.SheetStub;
+import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.relation.BarConnectionRelation;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import org.junit.Test;
+
+import java.awt.geom.Line2D;
+import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Unitary tests for class <code>StaffBarlineInter</code>.
@@ -80,5 +95,68 @@ public class StaffBarlineInterTest
         assertNull(StaffBarlineInter.repeatCountOf("Play 4 times"));
         assertNull(StaffBarlineInter.repeatCountOf("Fill 4"));
         assertNull(StaffBarlineInter.repeatCountOf("4x4"));
+    }
+
+    /**
+     * Test that a poor bar line supported by the bar line of the other staff is kept, together with
+     * its staff bar line, which has no support by itself.
+     */
+    @Test
+    public void testSupportedBarKept ()
+    {
+        final SIGraph sig = createSig();
+        final BarlineInter upper = addBar(sig, 0.744, 100);
+        final BarlineInter lower = addBar(sig, 0.469, 200);
+        final BarConnectionRelation relation = new BarConnectionRelation();
+        relation.setGrade(1);
+        sig.addEdge(upper, lower, relation);
+        final StaffBarlineInter upperBar = new StaffBarlineInter(List.of(upper));
+        final StaffBarlineInter lowerBar = new StaffBarlineInter(List.of(lower));
+
+        sig.contextualize();
+        assertTrue(sig.deleteWeakInters().isEmpty());
+
+        assertFalse(upperBar.isRemoved());
+        assertFalse(lowerBar.isRemoved());
+        assertEquals(List.of(lower), lowerBar.getMembers());
+    }
+
+    /**
+     * Test that a poor bar line without any support is removed, together with its staff bar line.
+     */
+    @Test
+    public void testIsolatedBarRemoved ()
+    {
+        final SIGraph sig = createSig();
+        final BarlineInter bar = addBar(sig, 0.469, 100);
+        final StaffBarlineInter staffBar = new StaffBarlineInter(List.of(bar));
+
+        sig.contextualize();
+        sig.deleteWeakInters();
+
+        assertTrue(bar.isRemoved());
+        assertTrue(staffBar.isRemoved());
+    }
+
+    private static BarlineInter addBar (SIGraph sig,
+                                        double grade,
+                                        int y)
+    {
+        final BarlineInter bar = new BarlineInter(
+                null,
+                Shape.THIN_BARLINE,
+                grade,
+                new Line2D.Double(50, y, 50, y + 40),
+                4.0);
+        sig.addVertex(bar);
+
+        return bar;
+    }
+
+    private static SIGraph createSig ()
+    {
+        final SheetStub stub = new SheetStub(Book.createBook(Path.of("staff-barline.omr")), 1);
+
+        return new SystemInfo(1, new Sheet(stub, (RunTable) null), List.of()).getSig();
     }
 }
