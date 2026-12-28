@@ -306,10 +306,11 @@ public class TupletGenerator
      * So, nothing is generated for a single group of 3 chords, which is more likely due to
      * a beam not recognized.
      *
+     * @param minSize minimum number of chords in a group
      * @return the generated implicit tuplets, perhaps none
      * @see #isTupletRun
      */
-    public List<TupletInter> generateBeamTuplets ()
+    public List<TupletInter> generateBeamTuplets (int minSize)
     {
         final AbstractTimeInter timeSig = measure.getStack().getCurrentTimeSignature();
         final boolean compound = (timeSig != null) && isCompound(timeSig.getTimeRational());
@@ -319,7 +320,7 @@ public class TupletGenerator
         for (BeamGroupInter beamGroup : measure.getBeamGroups()) {
             final List<AbstractChordInter> chords = beamGroup.getChords();
             final List<Rational> durations = new ArrayList<>();
-            boolean eligible = true;
+            boolean eligible = chords.size() >= minSize;
 
             for (AbstractChordInter ch : chords) {
                 eligible &= (ch.getMeasure() == measure) && !ch.hasTuplet();

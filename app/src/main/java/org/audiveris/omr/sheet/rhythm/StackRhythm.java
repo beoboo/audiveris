@@ -338,10 +338,19 @@ public class StackRhythm
 
         // Beam groups that look like tuplets?
         final Quality plain = Quality.of(measure, false);
-        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure, false);
+        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure, 3, false);
 
         if ((beamed != null) && beamed.ok()) {
             logger.debug("{} read with beam groups as tuplets", measure);
+
+            return true;
+        }
+
+        // Perhaps except the groups of 3 chords, which make a plain group of 4 with a rest
+        final Quality longBeamed = MeasureRhythm.processWithBeamTuplets(measure, 6, false);
+
+        if ((longBeamed != null) && longBeamed.ok()) {
+            logger.debug("{} read with long beam groups as tuplets", measure);
 
             return true;
         }
@@ -396,7 +405,7 @@ public class StackRhythm
                                          boolean guessTimes)
     {
         if (useBeams) {
-            return MeasureRhythm.processWithBeamTuplets(measure, guessTimes);
+            return MeasureRhythm.processWithBeamTuplets(measure, 3, guessTimes);
         }
 
         if (guessTimes) {

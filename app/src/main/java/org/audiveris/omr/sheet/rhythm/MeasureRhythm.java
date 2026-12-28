@@ -116,8 +116,11 @@ public class MeasureRhythm
     /** Switch for support of implicit tuplet signs. */
     private final boolean implicitTuplets;
 
-    /** True to first assign tuplets to the beam groups that look like tuplets. */
-    private final boolean beamTuplets;
+    /**
+     * Tuplets are first assigned to the beam groups that look like tuplets and have at least this
+     * number of chords. Zero for no such assignment.
+     */
+    private final int beamTuplets;
 
     /** Chords whose time offset could only be guessed. */
     private final Set<AbstractChordInter> guessedChords = new LinkedHashSet<>();
@@ -162,7 +165,7 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
-        this(measure, implicitTuplets, false, false, false);
+        this(measure, implicitTuplets, 0, false, false);
     }
 
     /**
@@ -171,14 +174,15 @@ public class MeasureRhythm
      * @param measure         the measure to process
      * @param implicitTuplets true to look for tuplets that have no printed sign, wherever times
      *                        disagree
-     * @param beamTuplets     true to first assign tuplets to the beam groups that look like tuplets
+     * @param beamTuplets     minimum number of chords of the beam groups that are first assigned
+     *                        tuplets if they look like tuplets, zero for no such assignment
      * @param guessTimes      true to guess a time offset for a chord that would get none
      * @param heldStart       true to start the measure with the chords that follow a measure-long
      *                        chord
      */
     private MeasureRhythm (Measure measure,
                            boolean implicitTuplets,
-                           boolean beamTuplets,
+                           int beamTuplets,
                            boolean guessTimes,
                            boolean heldStart)
     {
@@ -193,7 +197,8 @@ public class MeasureRhythm
         final Scale scale = sheet.getScale();
         voiceDistance = part.isMerged() ? new VoiceDistance.Merged(scale)
                 : new VoiceDistance.Separated(scale);
-        tupletGenerator = (implicitTuplets || beamTuplets) ? new TupletGenerator(measure) : null;
+        tupletGenerator = (implicitTuplets || (beamTuplets > 0)) ? new TupletGenerator(measure)
+                : null;
     }
 
     //~ Methods ------------------------------------------------------------------------------------
@@ -702,7 +707,7 @@ public class MeasureRhythm
         clearInterleavedRests();
         detectInterleavedRests();
 
-        if (beamTuplets && tupletGenerator.generateBeamTuplets().isEmpty()) {
+        if ((beamTuplets > 0) && tupletGenerator.generateBeamTuplets(beamTuplets).isEmpty()) {
             return false; // Nothing to try
         }
 
@@ -796,10 +801,12 @@ public class MeasureRhythm
      * expected duration of the measure.
      *
      * @param measure    the measure to process
+     * @param minSize    minimum number of chords in a beam group taken as a tuplet
      * @param guessTimes true to guess a time offset for a chord that would get none
      * @return the quality of this reading, or null if it does not make sense
      */
     static Quality processWithBeamTuplets (Measure measure,
+                                           int minSize,
                                            boolean guessTimes)
     {
         final Rational expected = measure.getStack().getExpectedDuration();
@@ -808,7 +815,7 @@ public class MeasureRhythm
             return null;
         }
 
-        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, true, guessTimes, false);
+        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, minSize, guessTimes, false);
         final boolean ok = rhythm.process();
         final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
 
@@ -841,7 +848,7 @@ public class MeasureRhythm
      */
     static Quality processWithGuess (Measure measure)
     {
-        final boolean ok = new MeasureRhythm(measure, false, false, true, false).process();
+        final boolean ok = new MeasureRhythm(measure, false, 0, true, false).process();
 
         return Quality.of(measure, ok);
     }
@@ -870,7 +877,7 @@ public class MeasureRhythm
         final MeasureRhythm rhythm = new MeasureRhythm(
                 measure,
                 implicitTuplets,
-                beamTuplets,
+                beamTuplets ? 3 : 0,
                 false,
                 true);
 
