@@ -29,6 +29,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.StaffLine;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.beam.ResidualBeamBuilder;
+import org.audiveris.omr.sheet.note.SpeckledHeads;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.SigReducer;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
@@ -83,6 +84,9 @@ public class ReductionStep
                              Void context)
         throws StepException
     {
+        // Black heads with some white specks, now that the void heads of the sheet are known
+        new SpeckledHeads(sheet).process();
+
         // Detect false BeamGroup's
         for (SystemInfo system : sheet.getSystems()) {
             BeamGroupInter.checkBeamGroups(system);
