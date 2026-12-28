@@ -1450,7 +1450,7 @@ public class OctaveShiftInter
 
                 // Extension to previous staff?
                 final Part prevPart = curPart.getPrecedingInPage();
-                if (prevPart != null) {
+                if ((prevPart != null) && (curStaffIdx < prevPart.getStaves().size())) {
                     final Staff prevStaff = prevPart.getStaves().get(curStaffIdx);
                     if ((prevPart != null) && prevStaff.contains(newPt)) {
                         // Left extend current octave shift to start of its staff
@@ -1490,7 +1490,7 @@ public class OctaveShiftInter
                 // Shrinking with next staff at current abscissa?
                 if (seq.indexOf(os) < seq.size() - 1) {
                     final Part nextPart = curPart.getNextInPage();
-                    if (nextPart != null) {
+                    if ((nextPart != null) && (curStaffIdx < nextPart.getStaves().size())) {
                         final Staff nextStaff = nextPart.getStaves().get(curStaffIdx);
                         if ((nextStaff != null) && nextStaff.contains(newPt)) {
                             removeOctaveShift(os);
@@ -1678,7 +1678,7 @@ public class OctaveShiftInter
                 // Shrinking with previous staff at current abscissa?
                 if (seq.indexOf(os) > 0) {
                     final Part prevPart = curPart.getPrecedingInPage();
-                    if (prevPart != null) {
+                    if ((prevPart != null) && (curStaffIdx < prevPart.getStaves().size())) {
                         final Staff prevStaff = prevPart.getStaves().get(curStaffIdx);
                         if ((prevStaff != null) && prevStaff.contains(newPt)) {
                             removeOctaveShift(os);
@@ -1689,7 +1689,7 @@ public class OctaveShiftInter
 
                 // Extension to next staff?
                 final Part nextPart = curPart.getNextInPage();
-                if (nextPart != null) {
+                if ((nextPart != null) && (curStaffIdx < nextPart.getStaves().size())) {
                     final Staff nextStaff = nextPart.getStaves().get(curStaffIdx);
                     if ((nextStaff != null) && nextStaff.contains(newPt)) {
                         // Right extend current octave shift to end of its staff

@@ -55,6 +55,12 @@ We can also manually trigger parts collation.
 This is done via a right-click in a score area, which opens a contextual menu as follows:  
 ![](../../assets/images/collate_parts.png)
 
+When no system has more than one part, all the systems are meant for the same player.
+Hence, a system with a single staff in a piano score (often a line for one hand in a book of
+exercises) is mapped to the piano part.
+In MusicXML, its notes are exported on staff 2 if the system starts with a bass clef, and on staff 1
+otherwise, while the other staff gets non-printed rests.
+
 To visualize the current mapping, one easy way is to use the {{ site.view_parts }} pull-down menu.
 This results in:
 

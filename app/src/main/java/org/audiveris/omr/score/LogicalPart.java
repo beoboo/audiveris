@@ -77,7 +77,8 @@ public class LogicalPart
      * Deprecated since the introduction of the more precise lineCounts field.
      * <p>
      * The count of staves must be the same for a given logical part and for the corresponding
-     * physical part in each system.
+     * physical part in each system, except in a score for a single player, where some systems of a
+     * piano part may have a single staff, see {@link PartCollation}.
      * <p>
      * Typical examples of count values are:
      * <ul>

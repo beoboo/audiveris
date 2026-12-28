@@ -63,6 +63,9 @@ import java.util.Set;
  * <li>Names are not used at all when no system has more than one part.
  * There are no parts to tell apart then, and a text that changes from one system to the next is a
  * label of the music (the key of an exercise, "in rilievo"), not the name of an instrument.
+ * <li>When no system has more than one part, all the systems are for the same player, whatever their
+ * staves. In a piano score, a system with a single staff is a line for one hand, as often found in
+ * books of exercises, and it belongs to the piano part.
  * </ul>
  *
  * @author Hervé Bitteur
@@ -285,6 +288,7 @@ public class PartCollation
 
         if (!logicalsLocked) {
             if (!namesUsed) {
+                gatherRecords();
                 discardLabels(sequences);
             }
 
@@ -445,6 +449,49 @@ public class PartCollation
         logger.info(ct.trans("part.collation.records", sb));
     }
 
+    //---------------//
+    // gatherRecords //
+    //---------------//
+    /**
+     * Gather in a single logical part the systems of one and two staves, when no system has more
+     * than one part.
+     * <p>
+     * The logical part gets the configuration with the largest count of standard staves.
+     */
+    private void gatherRecords ()
+    {
+        final List<Record> gathered = records.stream().filter(this::isForOneOrTwoHands).toList();
+
+        if (gathered.size() < 2) {
+            return;
+        }
+
+        // The first record among the largest ones
+        Record target = gathered.get(0);
+
+        for (Record record : gathered) {
+            final int staves = Integer.compare(
+                    record.logical.getStaffCount(),
+                    target.logical.getStaffCount());
+
+            if ((staves > 0) || ((staves == 0) && (standardCount(record) > standardCount(target)))) {
+                target = record;
+            }
+        }
+
+        for (Record record : gathered) {
+            if (record != target) {
+                logger.debug("{} gathered in {}", record, target);
+                target.partRefs.addAll(record.partRefs);
+                records.remove(record);
+
+                if (!isNamed(target.logical) && isNamed(record.logical)) {
+                    target.logical.setName(record.logical.getName());
+                }
+            }
+        }
+    }
+
     //-------------//
     // getBiRecord //
     //-------------//
@@ -499,6 +546,23 @@ public class PartCollation
     public List<Record> getRecords ()
     {
         return records;
+    }
+
+    //--------------------//
+    // isForOneOrTwoHands //
+    //--------------------//
+    /**
+     * Tell whether the record has one or two staves, all with 5 lines.
+     *
+     * @param record the record to check
+     * @return true if so
+     */
+    private boolean isForOneOrTwoHands (Record record)
+    {
+        final List<StaffConfig> configs = record.logical.getStaffConfigs();
+
+        return !configs.isEmpty() && (configs.size() <= 2) //
+                && configs.stream().allMatch(config -> config.count == 5);
     }
 
     //---------//
@@ -566,6 +630,20 @@ public class PartCollation
             record.logical.setId(id);
             logger.debug("Final {}", record.logical);
         }
+    }
+
+    //---------------//
+    // standardCount //
+    //---------------//
+    /**
+     * Report the count of staves of standard size in the record.
+     *
+     * @param record the record to check
+     * @return the count of staves which are not small
+     */
+    private static long standardCount (Record record)
+    {
+        return record.logical.getStaffConfigs().stream().filter(config -> !config.isSmall).count();
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------

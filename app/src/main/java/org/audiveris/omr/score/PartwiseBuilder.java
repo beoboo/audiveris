@@ -47,6 +47,7 @@ import org.audiveris.omr.sheet.rhythm.MeasureStack;
 import org.audiveris.omr.sheet.rhythm.Slot;
 import org.audiveris.omr.sheet.rhythm.SlotVoice;
 import org.audiveris.omr.sheet.rhythm.Voice;
+import org.audiveris.omr.sheet.rhythm.Voice.VoiceKind;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
@@ -61,6 +62,7 @@ import org.audiveris.omr.sig.inter.BeatUnitInter;
 import org.audiveris.omr.sig.inter.BowInter;
 import org.audiveris.omr.sig.inter.ChordNameInter;
 import org.audiveris.omr.sig.inter.ClefInter;
+import org.audiveris.omr.sig.inter.ClefKind;
 import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.EndingInter;
 import org.audiveris.omr.sig.inter.FermataInter;
@@ -249,6 +251,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -328,6 +331,9 @@ public class PartwiseBuilder
 
     /** Map of Slur numbers, reset for every LogicalPart. */
     private final Map<SlurInter, Integer> slurNumbers = new HashMap<>();
+
+    /** Logical parts with a staff not printed in the latest system exported. */
+    private final Set<LogicalPart> partlyHidden = new HashSet<>();
 
     /** Map of Tuplet numbers, reset for every Measure. */
     private final Map<TupletInter, Integer> tupletNumbers = new HashMap<>();
@@ -731,8 +737,109 @@ public class PartwiseBuilder
      */
     private BigInteger staffNumberOf (ClefInter clef)
     {
-        return current.logicalPart.isMultiStaff() ? new BigInteger(
-                "" + (1 + clef.getStaff().getIndexInPart())) : null;
+        return current.logicalPart.isMultiStaff() ? staffNumberOf(clef.getStaff()) : null;
+    }
+
+    //---------------//
+    // staffNumberOf //
+    //---------------//
+    /**
+     * Report the staff number to export for the provided staff.
+     *
+     * @param staff the staff
+     * @return the staff number in logical part, counted from 1
+     */
+    private BigInteger staffNumberOf (Staff staff)
+    {
+        return new BigInteger("" + (1 + staffIndexOf(staff)));
+    }
+
+    //--------------//
+    // staffIndexOf //
+    //--------------//
+    /**
+     * Report the index of the provided staff in the current logical part.
+     * <p>
+     * This is the index in the physical part, except for a system with a single staff in a piano
+     * score: the staff is the lower one if it opens with a bass clef.
+     *
+     * @param staff the staff
+     * @return the staff index in logical part
+     */
+    private int staffIndexOf (Staff staff)
+    {
+        final Part part = staff.getPart();
+        final int index = staff.getIndexInPart();
+
+        if (part.getStaves().size() >= current.logicalPart.getStaffCount()) {
+            return index;
+        }
+
+        final ClefInter clef = getOpeningClef(part, part.getFirstStaff());
+
+        return ((clef != null) && (clef.getKind() == ClefKind.BASS)) ? (index + 1) : index;
+    }
+
+    //---------------//
+    // voiceNumberOf //
+    //---------------//
+    /**
+     * Report the voice number to export for the provided voice.
+     * <p>
+     * This is the voice id, except when the only staff of the system is the lower staff of the
+     * logical part: its voices are then numbered as they are in the systems with both staves.
+     *
+     * @param voice the voice
+     * @return the voice number
+     */
+    private int voiceNumberOf (Voice voice)
+    {
+        final Staff firstStaff = voice.getMeasure().getPart().getFirstStaff();
+
+        return voice.getId() + ((staffIndexOf(firstStaff) > 0) ? VoiceKind.LOW.idOffset() : 0);
+    }
+
+    //------------------//
+    // getMissingStaves //
+    //------------------//
+    /**
+     * Report the staves of the current logical part that do not exist in the provided part.
+     *
+     * @param part the (physical) part
+     * @return the indices, in logical part, of the missing staves
+     */
+    private List<Integer> getMissingStaves (Part part)
+    {
+        final List<Integer> missing = new ArrayList<>();
+
+        for (int index = 0; index < current.logicalPart.getStaffCount(); index++) {
+            missing.add(index);
+        }
+
+        for (Staff staff : part.getStaves()) {
+            missing.remove(Integer.valueOf(staffIndexOf(staff)));
+        }
+
+        return missing;
+    }
+
+    //----------------//
+    // getOpeningClef //
+    //----------------//
+    /**
+     * Report the clef which opens the provided staff.
+     *
+     * @param part  the containing part
+     * @param staff the staff
+     * @return the header clef or the clef found before any chord, null if none
+     */
+    private ClefInter getOpeningClef (Part part,
+                                      Staff staff)
+    {
+        final StaffHeader header = staff.getHeader();
+
+        return ((header != null) && (header.clef != null)) ? header.clef
+                : getLeadingClef(part.getFirstMeasure(), staff);
     }
 
     //----------------//
@@ -1207,7 +1314,7 @@ public class PartwiseBuilder
         try {
             Forward forward = factory.createForward();
             forward.setDuration(new BigDecimal(current.page.simpleDurationOf(delta)));
-            forward.setVoice("" + current.voice.getId());
+            forward.setVoice("" + voiceNumberOf(current.voice));
             current.pmMeasure.getNoteOrBackupOrForward().add(forward);
 
             // Staff? (only if more than one staff in logicalPart)
@@ -1292,6 +1399,57 @@ public class PartwiseBuilder
         }
     }
 
+    //------------------//
+    // insertHiddenRest //
+    //------------------//
+    /**
+     * Insert a non printed measure rest in a staff which does not exist in the current system.
+     *
+     * @param staffIndex  index of staff in logical part
+     * @param measure     the current measure
+     * @param timeCounter the current time position in measure
+     * @return the new time position in measure
+     */
+    private Rational insertHiddenRest (int staffIndex,
+                                       Measure measure,
+                                       Rational timeCounter)
+    {
+        final MeasureStack stack = measure.getStack();
+        final Rational duration = stack.getActualDuration();
+
+        if (stack.isMultiRest() || (duration == null) || (duration.compareTo(Rational.ZERO) <= 0)) {
+            return timeCounter;
+        }
+
+        if (!timeCounter.equals(Rational.ZERO)) {
+            insertBackup(timeCounter);
+        }
+
+        final Rest rest = factory.createRest();
+        rest.setMeasure(YesNo.YES);
+
+        final Note pmRest = factory.createNote();
+        pmRest.setPrintObject(YesNo.NO);
+        pmRest.setRest(rest);
+        pmRest.setDuration(new BigDecimal(current.page.simpleDurationOf(duration)));
+        pmRest.setStaff(new BigInteger("" + (1 + staffIndex)));
+
+        // The first voice of its staff
+        int voiceNumber = 1;
+
+        if (staffIndex > 0) {
+            voiceNumber += measure.getVoices().stream().mapToInt(Voice::getId).reduce(
+                    VoiceKind.LOW.idOffset(),
+                    Math::max);
+        }
+
+        pmRest.setVoice("" + voiceNumber);
+
+        current.pmMeasure.getNoteOrBackupOrForward().add(pmRest);
+
+        return duration;
+    }
+
     //---------------//
     // insertStaffId //
     //---------------//
@@ -1311,13 +1469,30 @@ public class PartwiseBuilder
 
             try {
                 Method method = classe.getMethod("setStaff", BigInteger.class);
-                method.invoke(obj, new BigInteger("" + (1 + staff.getIndexInPart())));
+                method.invoke(obj, staffNumberOf(staff));
             } catch (IllegalAccessException | IllegalArgumentException | NoSuchMethodException
                     | SecurityException | InvocationTargetException ex) {
                 ex.printStackTrace();
                 logger.error(ct.trans("cant.set.staff.on.element", obj));
             }
         }
+    }
+
+    //-----------------//
+    // insertUsualClef //
+    //-----------------//
+    /**
+     * Insert the usual piano clef of a staff which does not exist in the first system.
+     *
+     * @param staffIndex index of staff in logical part
+     */
+    private void insertUsualClef (int staffIndex)
+    {
+        final Clef pmClef = factory.createClef();
+        pmClef.setNumber(new BigInteger("" + (1 + staffIndex)));
+        pmClef.setSign((staffIndex == 0) ? ClefSign.G : ClefSign.F);
+        pmClef.setLine(new BigInteger((staffIndex == 0) ? "2" : "4"));
+        getAttributes().getClef().add(pmClef);
     }
 
     //-----------//
@@ -1855,12 +2030,8 @@ public class PartwiseBuilder
             return;
         }
 
-        final Measure nextMeasure = nextPart.getFirstMeasure();
-
         for (Staff staff : nextPart.getStaves()) {
-            final StaffHeader header = staff.getHeader();
-            final ClefInter clef = ((header != null) && (header.clef != null)) ? header.clef
-                    : getLeadingClef(nextMeasure, staff);
+            final ClefInter clef = getOpeningClef(nextPart, staff);
 
             // A change needs a current clef. The very first clef of a staff stays in its header
             if ((clef != null) && (getLastClef(staffNumberOf(clef)) != null)) {
@@ -2093,7 +2264,7 @@ public class PartwiseBuilder
 
             if (global) {
                 // Is this new?
-                final int staffCount = current.measure.getPart().getStaves().size();
+                final int staffCount = getKeyedStaffCount();
                 boolean isNew = false;
 
                 for (int index = 0; index < staffCount; index++) {
@@ -2114,7 +2285,7 @@ public class PartwiseBuilder
                     }
                 }
             } else {
-                final int staffIndex = keySignature.getStaff().getIndexInPart();
+                final int staffIndex = staffIndexOf(keySignature.getStaff());
                 final Key currentKey = current.keys.get(staffIndex);
 
                 if ((currentKey == null) || !areEqual(currentKey, key)) {
@@ -2160,6 +2331,21 @@ public class PartwiseBuilder
         }
     }
 
+    //--------------------//
+    // getKeyedStaffCount //
+    //--------------------//
+    /**
+     * Report the count of staves which get a key signature common to the whole part.
+     *
+     * @return the count of staves in logical part, even if the current system has less
+     */
+    private int getKeyedStaffCount ()
+    {
+        return Math.max(
+                current.logicalPart.getStaffCount(),
+                current.measure.getPart().getStaves().size());
+    }
+
     //----------------//
     // processKeyVoid //
     //----------------//
@@ -2175,7 +2361,7 @@ public class PartwiseBuilder
             key.setFifths(new BigInteger("0"));
 
             // Is this new?
-            final int staffCount = current.measure.getPart().getStaves().size();
+            final int staffCount = getKeyedStaffCount();
             boolean isNew = false;
 
             for (int index = 0; index < staffCount; index++) {
@@ -2414,13 +2600,27 @@ public class PartwiseBuilder
                 wedgeIters.push(Rational.ZERO);
             }
 
+            // Staves of the logical part that are not printed in this system
+            final List<Integer> missingStaves = getMissingStaves(measure.getPart());
+
+            if (isScoreFirstMeasure && !current.repeatCopying) {
+                for (int index : missingStaves) {
+                    insertUsualClef(index);
+                }
+            }
+
             // Rehearsal mark?
             for (RehearsalInter rehearsal : measure.getRehearsals()) {
                 processRehearsal(rehearsal);
             }
 
-            // Now voice per voice
+            // Now voice per voice, from the upper staff to the lower one even if not printed:
+            // some readers put the first voice of a measure in the upper staff
             Rational timeCounter = Rational.ZERO;
+
+            if (missingStaves.contains(0)) {
+                timeCounter = insertHiddenRest(0, measure, timeCounter);
+            }
 
             for (Voice voice : measure.getVoices()) {
                 current.voice = voice;
@@ -2509,6 +2709,13 @@ public class PartwiseBuilder
 
             // Wedges that occur after time slots, if any
             wedgeIters.push(null);
+
+            // The lower staves that are not printed in this system
+            for (int index : missingStaves) {
+                if (index > 0) {
+                    timeCounter = insertHiddenRest(index, measure, timeCounter);
+                }
+            }
 
             // Right Barline
             if (!measure.isDummy()) {
@@ -2707,7 +2914,7 @@ public class PartwiseBuilder
 
                     // Alter?
                     HeadInter head = (HeadInter) note;
-                    Key key = current.keys.get(staff.getIndexInPart());
+                    Key key = current.keys.get(staffIndexOf(staff));
                     Integer fifths = (key != null) ? key.getFifths().intValue() : null;
                     int alter = head.getAlteration(fifths);
 
@@ -2848,7 +3055,7 @@ public class PartwiseBuilder
             Voice voice = chord.getVoice();
 
             if (voice != null) {
-                current.pmNote.setVoice("" + voice.getId());
+                current.pmNote.setVoice("" + voiceNumberOf(voice));
             } else {
                 logger.warn(ct.trans("no.voice.for", chord));
             }
@@ -2896,7 +3103,7 @@ public class PartwiseBuilder
 
             // Staff?
             if (current.logicalPart.isMultiStaff()) {
-                current.pmNote.setStaff(new BigInteger("" + (1 + staff.getIndexInPart())));
+                current.pmNote.setStaff(staffNumberOf(staff));
             }
 
             // Dots
@@ -4551,8 +4758,7 @@ public class PartwiseBuilder
                     if (!isFirst.part || (staff.getIndexInPart() > 0)) {
                         try {
                             StaffLayout staffLayout = factory.createStaffLayout();
-                            staffLayout.setNumber(
-                                    new BigInteger("" + (1 + staff.getIndexInPart())));
+                            staffLayout.setNumber(staffNumberOf(staff));
 
                             int staffIndexInSystem = system.getStaves().indexOf(staff);
 
@@ -4594,6 +4800,13 @@ public class PartwiseBuilder
                 }
 
                 getAttributes().getStaffDetails().add(staffDetails);
+
+                numberStaffDetails(staffDetails);
+            } else {
+                // Repeated for the readers that forget it at the end of the measure
+                for (int index : getMissingStaves(measure.getPart())) {
+                    getAttributes().getStaffDetails().add(createStaffDetails(index, YesNo.NO));
+                }
             }
 
             // Measure numbering?
@@ -4607,6 +4820,48 @@ public class PartwiseBuilder
                 }
 
                 getPrint().setMeasureNumbering(pmNumbering);
+            }
+        }
+
+        private StaffDetails createStaffDetails (int staffIndex,
+                                                 YesNo printObject)
+        {
+            final StaffDetails details = factory.createStaffDetails();
+            details.setNumber(new BigInteger("" + (1 + staffIndex)));
+            details.setPrintObject(printObject);
+
+            return details;
+        }
+
+        /**
+         * Tell which staves of the logical part are not printed in this system, and which ones
+         * are printed again.
+         *
+         * @param staffDetails the details already inserted for this system
+         */
+        private void numberStaffDetails (StaffDetails staffDetails)
+        {
+            final List<Integer> missing = getMissingStaves(measure.getPart());
+
+            if (missing.isEmpty() && !partlyHidden.contains(current.logicalPart)) {
+                return; // Standard case
+            }
+
+            final List<StaffDetails> list = getAttributes().getStaffDetails();
+            list.remove(staffDetails);
+
+            for (int index = 0; index < current.logicalPart.getStaffCount(); index++) {
+                list.add(
+                        createStaffDetails(
+                                index,
+                                missing.contains(index) ? YesNo.NO
+                                        : staffDetails.getPrintObject()));
+            }
+
+            if (missing.isEmpty()) {
+                partlyHidden.remove(current.logicalPart);
+            } else {
+                partlyHidden.add(current.logicalPart);
             }
         }
 

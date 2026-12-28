@@ -73,17 +73,47 @@ public class PartCollationTest
     public void testLabelsOfTwoSizes ()
     {
         addSystem("Do");
-        sequences.get(0).get(0).getStaffConfigs().add(new StaffConfig(5, false));
         addSystem("Sol");
+        addStaff(1, false);
         addSystem("Re");
 
         final List<PartCollation.Record> records = collate(null);
-        assertEquals(2, records.size());
+        assertEquals(1, records.size());
+        assertNull(records.get(0).logical.getName());
+        assertNull(records.get(0).logical.getAbbreviation());
+    }
 
-        for (PartCollation.Record record : records) {
-            assertNull(record.logical.getName());
-            assertNull(record.logical.getAbbreviation());
-        }
+    /** Lines for one hand, printed small or not, among the systems of a piano score. */
+    @Test
+    public void testLinesForOneHand ()
+    {
+        addSystem((String) null);
+        addSystem((String) null);
+        sequences.get(1).get(0).getStaffConfigs().set(0, new StaffConfig(5, true));
+        addSystem((String) null);
+        addStaff(2, false);
+        addSystem((String) null);
+
+        final List<PartCollation.Record> records = collate(null);
+        assertEquals(1, records.size());
+        assertEquals(4, records.get(0).partRefs.size());
+        assertEquals(1, records.get(0).logical.getId());
+        assertEquals(PartCollation.PIANO_CONFIG, records.get(0).logical.getStaffConfigs());
+    }
+
+    /** A singer with a piano: a system of one staff is for the singer. */
+    @Test
+    public void testLineForSinger ()
+    {
+        addSystem(null, null);
+        sequences.get(0).get(1).getStaffConfigs().add(new StaffConfig(5, false));
+        addSystem((String) null);
+
+        final List<PartCollation.Record> records = collate(null);
+        assertEquals(2, records.size());
+        assertEquals(2, records.get(0).partRefs.size());
+        assertEquals(1, records.get(1).partRefs.size());
+        assertEquals(2, records.get(1).logical.getStaffCount());
     }
 
     /** With two logical parts set by the user, the names tell which one is in the system. */
@@ -129,6 +159,13 @@ public class PartCollationTest
         assertEquals(2, records.get(0).partRefs.size());
         assertEquals("Flute", records.get(1).logical.getName());
         assertEquals(2, records.get(1).partRefs.size());
+    }
+
+    /** Add a second staff to the only part of a system. */
+    private void addStaff (int systemIndex,
+                           boolean isSmall)
+    {
+        sequences.get(systemIndex).get(0).getStaffConfigs().add(new StaffConfig(5, isSmall));
     }
 
     /** Add a system of one-staff parts with the provided names. */
