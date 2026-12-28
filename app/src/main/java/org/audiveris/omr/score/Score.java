@@ -543,7 +543,9 @@ public class Score
         final int sheetNumber = page.getSheet().getStub().getNumber();
 
         for (PageNumber pageNumber : pageNumbers) {
-            if (pageNumber.sheetNumber == sheetNumber) {
+            // A sheet may contain several pages, each one in a different score
+            if ((pageNumber.sheetNumber == sheetNumber) //
+                    && (pageNumber.sheetPageId == page.getId())) {
                 return pageNumber;
             }
         }
