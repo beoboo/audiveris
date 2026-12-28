@@ -43,6 +43,7 @@ import org.audiveris.omr.sig.inter.AlterInter;
 import org.audiveris.omr.sig.inter.ArpeggiatoInter;
 import org.audiveris.omr.sig.inter.BarConnectorInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
+import org.audiveris.omr.sig.inter.BreathMarkInter;
 import org.audiveris.omr.sig.inter.ClefInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
@@ -64,6 +65,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Class <code>AccidentalChecker</code> looks at the left side of every note head, to avoid the
@@ -80,6 +82,7 @@ import java.util.List;
  * <p>
  * On 100 pages of piano music, the grade reported by {@link AccidentalFinder} was above 0.72 for
  * nearly all the real accidentals, and below for fingering digits, notes and beams.
+ * For double sharps, it was above 0.8.
  */
 public class AccidentalChecker
 {
@@ -163,10 +166,23 @@ public class AccidentalChecker
                 }
             }
 
-            final List<AccidentalFinder.Candidate> candidates = finder.find(
+            final Predicate<Rectangle> filter = box -> near.stream().noneMatch(
+                    obstacle -> isWithin(obstacle, box));
+            final List<AccidentalFinder.Candidate> candidates = finder.find(headBox, il, filter);
+            final AccidentalFinder.Candidate cross = getDoubleSharp(
                     headBox,
                     il,
-                    box -> near.stream().noneMatch(obstacle -> isWithin(obstacle, box)));
+                    filter,
+                    candidates);
+
+            if (cross != null) {
+                if ((getAlter(head) == null) //
+                        && alters.stream().noneMatch(a -> isSamePlace(a.getBounds(), cross.box))) {
+                    found.add(new Missed(head, cross));
+                }
+
+                continue;
+            }
 
             if (candidates.isEmpty() || (candidates.get(0).grade < constants.minGrade.getValue())
                     || isPartOfSharp(candidates, il)) {
@@ -187,12 +203,12 @@ public class AccidentalChecker
         found.sort( (m1,
                      m2) -> Double.compare(m2.candidate.grade, m1.candidate.grade));
 
-        final List<Rectangle> added = new ArrayList<>();
+        final List<AccidentalFinder.Candidate> added = new ArrayList<>();
 
         for (Missed missed : found) {
             final AccidentalFinder.Candidate candidate = missed.candidate;
 
-            if (added.stream().noneMatch(box -> isSameArea(box, candidate.box))) {
+            if (added.stream().noneMatch(other -> isSameSign(other, candidate))) {
                 final Staff staff = missed.head.getStaff();
                 final AlterInter alter = createAlter(missed.head, candidate);
                 sig.addVertex(alter);
@@ -200,7 +216,14 @@ public class AccidentalChecker
 
                 if (sig.hasRelation(alter, AlterHeadRelation.class)) {
                     logger.info("Staff#{} missed accidental {}", staff.getId(), alter);
-                    added.add(candidate.box);
+                    added.add(candidate);
+
+                    if (candidate.shape == Shape.DOUBLE_SHARP) {
+                        // A part of its ink may have been taken for a small sign
+                        sig.inters(BreathMarkInter.class).stream() //
+                                .filter(i -> !i.isManual() && candidate.box.contains(i.getCenter()))
+                                .forEach(Inter::remove);
+                    }
                 } else {
                     alter.remove();
                 }
@@ -265,19 +288,26 @@ public class AccidentalChecker
                     continue;
                 }
 
+                final Predicate<Rectangle> filter = box -> barlines.stream().noneMatch(
+                        barline -> isWithin(barline, box));
                 final List<AccidentalFinder.Candidate> candidates = finder.find(
                         headBox,
                         il,
-                        box -> barlines.stream().noneMatch(barline -> isWithin(barline, box)));
+                        filter);
+                final AccidentalFinder.Candidate cross = getDoubleSharp(
+                        headBox,
+                        il,
+                        filter,
+                        candidates);
 
-                if (candidates.isEmpty() //
+                if ((cross == null) && (candidates.isEmpty() //
                         || (candidates.get(0).grade < constants.minGradeForHeads.getValue())
-                        || isPartOfSharp(candidates, il)) {
+                        || isPartOfSharp(candidates, il))) {
                     continue;
                 }
 
                 // In a heavy print, a real note may look a bit like a sharp, but its grade is good
-                final AccidentalFinder.Candidate best = candidates.get(0);
+                final AccidentalFinder.Candidate best = (cross != null) ? cross : candidates.get(0);
                 near.removeIf(other -> !best.box.contains(other.getCenter()));
 
                 if (near.isEmpty() || near.stream().anyMatch(
@@ -418,6 +448,37 @@ public class AccidentalChecker
         }
 
         return null;
+    }
+
+    //----------------//
+    // getDoubleSharp //
+    //----------------//
+    /**
+     * Report the double sharp on the left side of the provided head.
+     *
+     * @param headBox    bounds of the head
+     * @param interline  the interline value of the staff
+     * @param filter     to tell which areas are acceptable
+     * @param candidates the other accidentals found at the same place, best first
+     * @return the double sharp, or null if there is none or if another accidental looks better
+     */
+    private AccidentalFinder.Candidate getDoubleSharp (Rectangle headBox,
+                                                       int interline,
+                                                       Predicate<Rectangle> filter,
+                                                       List<AccidentalFinder.Candidate> candidates)
+    {
+        final AccidentalFinder.Candidate cross = finder.findDoubleSharp(
+                headBox,
+                interline,
+                constants.minDoubleSharpGrade.getValue(),
+                filter);
+
+        // The middle of a heavy natural looks a bit like a double sharp
+        if ((cross != null) && !candidates.isEmpty() && (candidates.get(0).grade > cross.grade)) {
+            return null;
+        }
+
+        return cross;
     }
 
     //----------//
@@ -564,6 +625,43 @@ public class AccidentalChecker
                 two.width * two.height)));
     }
 
+    //-------------//
+    // isSamePlace //
+    //-------------//
+    /**
+     * Report whether the center of an area lies within the other area.
+     * <p>
+     * In a chord, a double sharp may be printed under the end of a sharp, so their areas overlap.
+     *
+     * @param one an area
+     * @param two another area
+     * @return true if so
+     */
+    private static boolean isSamePlace (Rectangle one,
+                                        Rectangle two)
+    {
+        return one.contains(two.getCenterX(), two.getCenterY()) //
+                || two.contains(one.getCenterX(), one.getCenterY());
+    }
+
+    //------------//
+    // isSameSign //
+    //------------//
+    /**
+     * Report whether the two candidates are the same printed sign.
+     *
+     * @param one a candidate
+     * @param two another candidate
+     * @return true if so
+     */
+    private static boolean isSameSign (AccidentalFinder.Candidate one,
+                                       AccidentalFinder.Candidate two)
+    {
+        return ((one.shape == Shape.DOUBLE_SHARP) || (two.shape == Shape.DOUBLE_SHARP)) //
+                ? isSamePlace(one.box, two.box)
+                : isSameArea(one.box, two.box);
+    }
+
     //------------//
     // isSuitable //
     //------------//
@@ -634,6 +732,10 @@ public class AccidentalChecker
         private final Constant.Ratio minGrade = new Constant.Ratio(
                 0.72,
                 "Minimum correlation between an accidental and the accidentals of a music font");
+
+        private final Constant.Ratio minDoubleSharpGrade = new Constant.Ratio(
+                0.8,
+                "Idem, for a double sharp");
 
         private final Constant.Ratio minGradeForHeads = new Constant.Ratio(
                 0.745,

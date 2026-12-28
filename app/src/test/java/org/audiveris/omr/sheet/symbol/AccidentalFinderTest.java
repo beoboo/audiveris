@@ -28,6 +28,8 @@ import org.audiveris.omr.ui.symbol.MusicFont;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
@@ -57,6 +59,9 @@ public class AccidentalFinderTest
 
     /** Minimum grade required by {@link AccidentalChecker}. */
     private static final double MIN = 0.72;
+
+    /** Idem, for a double sharp. */
+    private static final double MIN_DOUBLE_SHARP = 0.8;
 
     /** The note head. */
     private static final Rectangle HEAD = new Rectangle(5 * IL, 4 * IL, (13 * IL) / 10, IL);
@@ -104,6 +109,71 @@ public class AccidentalFinderTest
                         digit + " " + height,
                         g -> paint(g, digit, height * IL, 0.5, HEAD.x - (0.2 * IL), 0));
             }
+        }
+    }
+
+    /** Double sharps of a font which is not one of the models, with the sizes found in print. */
+    @Test
+    public void testDoubleSharp ()
+    {
+        for (double gap : new double[] { 0.5, 0.2, 0, -0.1 }) {
+            for (double height : new double[] { 1.05, 1.2, 1.35 }) {
+                for (int bold = 0; bold <= 2; bold++) {
+                    final int thick = bold;
+                    final Candidate found = findDoubleSharp(
+                            g -> paint(
+                                    g,
+                                    Shape.DOUBLE_SHARP,
+                                    height * IL,
+                                    0.5,
+                                    HEAD.x - (gap * IL),
+                                    thick));
+                    final String msg = "gap:" + gap + " height:" + height + " bold:" + bold;
+
+                    assertNotNull(msg, found);
+                    assertEquals(msg, Shape.DOUBLE_SHARP, found.shape);
+                    assertEquals(msg, HEAD.getCenterY(), found.box.getCenterY(), 0.2 * IL);
+                }
+            }
+        }
+    }
+
+    /** Fingering digits are about as large as a double sharp. */
+    @Test
+    public void testDoubleSharp_digits ()
+    {
+        for (Shape digit : new Shape[] {
+                Shape.TIME_ONE,
+                Shape.TIME_TWO,
+                Shape.TIME_THREE,
+                Shape.TIME_FOUR,
+                Shape.TIME_FIVE }) {
+            for (double height : new double[] { 1.1, 1.3, 1.5, 1.7 }) {
+                for (int bold = 0; bold <= 2; bold++) {
+                    final int thick = bold;
+                    final Candidate found = findDoubleSharp(
+                            g -> paint(g, digit, height * IL, 0.5, HEAD.x - (0.2 * IL), thick));
+
+                    assertNull(digit + " " + height + " bold:" + bold + " " + found, found);
+                }
+            }
+        }
+    }
+
+    /** Neither the previous note, nor the middle of a sharp or natural. */
+    @Test
+    public void testDoubleSharp_others ()
+    {
+        assertNull(findDoubleSharp(g -> {}));
+        assertNull(
+                findDoubleSharp(
+                        g -> g.fill(
+                                new Ellipse2D.Double(HEAD.x - (1.6 * IL), HEAD.y, 1.3 * IL, IL))));
+
+        for (Shape shape : new Shape[] { Shape.SHARP, Shape.NATURAL }) {
+            assertNull(
+                    findDoubleSharp(
+                            g -> paint(g, shape, 2.7 * IL, 0.5, HEAD.x - (0.2 * IL), 0)));
         }
     }
 
@@ -178,6 +248,32 @@ public class AccidentalFinderTest
     private static List<Candidate> find (Consumer<Graphics2D> painter,
                                          boolean obstacle)
     {
+        return new AccidentalFinder(paintAll(painter)).find(HEAD, IL, box -> !obstacle);
+    }
+
+    /**
+     * Paint a head and something else, and look for a double sharp on the left side of the head.
+     *
+     * @param painter to paint something else
+     * @return the double sharp found, or null if none
+     */
+    private static Candidate findDoubleSharp (Consumer<Graphics2D> painter)
+    {
+        return new AccidentalFinder(paintAll(painter)).findDoubleSharp(
+                HEAD,
+                IL,
+                MIN_DOUBLE_SHARP,
+                box -> true);
+    }
+
+    /**
+     * Paint a head and something else.
+     *
+     * @param painter to paint something else
+     * @return the black and white image
+     */
+    private static ByteProcessor paintAll (Consumer<Graphics2D> painter)
+    {
         final BufferedImage img = new BufferedImage(
                 10 * IL,
                 9 * IL,
@@ -193,7 +289,7 @@ public class AccidentalFinderTest
         final ByteProcessor buffer = new ByteProcessor(img);
         buffer.threshold(127);
 
-        return new AccidentalFinder(buffer).find(HEAD, IL, box -> !obstacle);
+        return buffer;
     }
 
     /**

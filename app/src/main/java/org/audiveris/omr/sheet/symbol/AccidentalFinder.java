@@ -43,6 +43,8 @@ import java.util.function.Predicate;
  * where it can be, since an accidental is always at the same height as its note.
  * The content of the window, once staff lines are removed, is compared with the accidentals of
  * several music fonts, see {@link FontImages}.
+ * <p>
+ * A double sharp is much smaller than the other accidentals, so it is looked for separately.
  */
 public class AccidentalFinder
 {
@@ -85,13 +87,20 @@ public class AccidentalFinder
     //~ Enumerations -------------------------------------------------------------------------------
 
     /**
-     * The accidentals looked for, with their size in interline fractions.
+     * The signs looked for, with their size in interline fractions.
      */
     private static enum Model
     {
         SHARP(Shape.SHARP, 18, 46, 0.9, 1.35, 2.3, 3.2, 0.5),
         NATURAL(Shape.NATURAL, 14, 46, 0.55, 0.95, 2.3, 3.2, 0.5),
-        FLAT(Shape.FLAT, 16, 42, 0.7, 1.35, 2.0, 3.1, 0.715);
+        FLAT(Shape.FLAT, 16, 42, 0.7, 1.35, 2.0, 3.1, 0.715),
+        DOUBLE_SHARP(Shape.DOUBLE_SHARP, 18, 18, 0.9, 1.4, 0.9, 1.45, 0.5),
+
+        // Fingering digits. The digits of time signatures are as heavy, except for their size
+        TWO(Shape.TIME_TWO, 14, 22, 0.7, 1.4, 1.0, 1.8, 0.5),
+        THREE(Shape.TIME_THREE, 14, 22, 0.7, 1.4, 1.0, 1.8, 0.5),
+        FOUR(Shape.TIME_FOUR, 14, 22, 0.7, 1.4, 1.0, 1.8, 0.5),
+        FIVE(Shape.TIME_FIVE, 14, 22, 0.7, 1.4, 1.0, 1.8, 0.5);
 
         final Shape shape;
 
@@ -154,6 +163,16 @@ public class AccidentalFinder
         }
     }
 
+    /** The accidentals of about the same height. */
+    private static final List<Model> ACCIDENTALS = List.of(Model.SHARP, Model.NATURAL, Model.FLAT);
+
+    /** The digits that may look like a double sharp. */
+    private static final List<Model> DIGITS = List.of(
+            Model.TWO,
+            Model.THREE,
+            Model.FOUR,
+            Model.FIVE);
+
     //~ Instance fields ----------------------------------------------------------------------------
 
     /** Sheet image, without the staff lines. */
@@ -187,7 +206,7 @@ public class AccidentalFinder
     // find //
     //------//
     /**
-     * Look for each kind of accidental on the left side of the provided head.
+     * Look for a sharp, a natural and a flat on the left side of the provided head.
      *
      * @param head      bounds of the head
      * @param interline the interline value of the staff
@@ -201,7 +220,7 @@ public class AccidentalFinder
         final Search search = new Search(head, interline, filter);
         final List<Candidate> candidates = new ArrayList<>();
 
-        for (Model model : Model.values()) {
+        for (Model model : ACCIDENTALS) {
             final Candidate candidate = search.process(model);
 
             if (candidate != null) {
@@ -213,6 +232,45 @@ public class AccidentalFinder
                           c2) -> Double.compare(c2.grade, c1.grade));
 
         return candidates;
+    }
+
+    //-----------------//
+    // findDoubleSharp //
+    //-----------------//
+    /**
+     * Look for a double sharp on the left side of the provided head.
+     * <p>
+     * A double sharp is as small as a fingering digit, and once blurred they look a bit the same.
+     * So, nothing is reported if a digit looks better.
+     *
+     * @param head      bounds of the head
+     * @param interline the interline value of the staff
+     * @param minGrade  the minimum grade of a double sharp
+     * @param filter    to tell which areas are acceptable
+     * @return the best candidate, or null if there is none with a sufficient grade
+     */
+    public Candidate findDoubleSharp (Rectangle head,
+                                      int interline,
+                                      double minGrade,
+                                      Predicate<Rectangle> filter)
+    {
+        final Search search = new Search(head, interline, filter);
+        final Candidate best = search.process(Model.DOUBLE_SHARP);
+
+        if ((best == null) || (best.grade < minGrade)) {
+            return null;
+        }
+
+        for (Model digit : DIGITS) {
+            final Candidate candidate = search.process(digit);
+
+            if ((candidate != null) && (candidate.grade > best.grade)
+                    && candidate.box.intersects(best.box)) {
+                return null;
+            }
+        }
+
+        return best;
     }
 
     //~ Static Methods -----------------------------------------------------------------------------
@@ -281,7 +339,7 @@ public class AccidentalFinder
      */
     public static class Candidate
     {
-        /** SHARP, NATURAL or FLAT. */
+        /** SHARP, NATURAL, FLAT or DOUBLE_SHARP. */
         public final Shape shape;
 
         /** The area. */
