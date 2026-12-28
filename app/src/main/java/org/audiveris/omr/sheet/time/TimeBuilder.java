@@ -288,6 +288,7 @@ public abstract class TimeBuilder
         settleConflicts(all);
         wholes.retainAll(all);
         nums.retainAll(all);
+        dens.retainAll(all);
 
         return !wholes.isEmpty() || !nums.isEmpty();
     }
