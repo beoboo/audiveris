@@ -21,11 +21,14 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.rhythm;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.Page;
 import org.audiveris.omr.score.PageRef;
 import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.rhythm.MeasureRhythm.Quality;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.AugmentationDotInter;
 import org.audiveris.omr.sig.inter.FlagInter;
@@ -41,8 +44,10 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Class <code>PageRhythm</code> handles rhythm data on a sheet page.
@@ -76,6 +81,8 @@ public class PageRhythm
 {
     //~ Static fields/initializers -----------------------------------------------------------------
 
+    private static final Constants constants = new Constants();
+
     private static final Logger logger = LoggerFactory.getLogger(PageRhythm.class);
 
     private static final Translator ct = new Translator();
@@ -105,6 +112,45 @@ public class PageRhythm
     }
 
     //~ Methods ------------------------------------------------------------------------------------
+
+    //--------//
+    // forget //
+    //--------//
+    /**
+     * Process again all the stacks of a range, now with no expected duration.
+     *
+     * @param range  the range, already processed with a time value that does not fit
+     * @param rests  the rest chords that were in the range before it was processed
+     * @param system the system being processed, its voices will be refined later
+     */
+    private void forget (Range range,
+                         Set<RestChordInter> rests,
+                         SystemInfo system)
+    {
+        range.timeRational = null;
+        range.duration = null;
+
+        for (MeasureStack stack : stacksOf(range)) {
+            // Remove the rests that were put back only to fill the wrong duration
+            for (Measure measure : stack.getMeasures()) {
+                for (RestChordInter rest : new ArrayList<>(measure.getRestChords())) {
+                    if (!rests.contains(rest)) {
+                        rest.remove();
+                    }
+                }
+            }
+
+            processStack(stack, null);
+        }
+
+        for (SystemInfo previous : page.getSystems()) {
+            if (previous == system) {
+                break;
+            }
+
+            Voices.refineSystem(previous);
+        }
+    }
 
     //---------------//
     // populateFRATs //
@@ -199,6 +245,7 @@ public class PageRhythm
                     if (lastTR != null) {
                         range.timeRational = lastTR.duplicate();
                         range.duration = lastTR.getValue();
+                        range.reused = true;
                         logger.info(
                                 ct.trans(
                                         "time.value.reused.from.sheet",
@@ -259,11 +306,17 @@ public class PageRhythm
     //---------------//
     /**
      * Within each range, build the time slots and voices for each stack.
+     * <p>
+     * A time value reused from a previous sheet may be wrong for this page: the signature may be a
+     * false one, or another piece may have started since then, its own signature being missed.
+     * All the chords beyond the expected duration would be lost.
+     * So, if most measures do not fit, they are processed again with no time value.
      */
     private void processRanges ()
     {
         final Iterator<Range> it = ranges.iterator();
         Range range = it.next(); // Current range
+        final Set<RestChordInter> rests = range.reused ? restChordsOf(range) : null;
 
         for (SystemInfo system : page.getSystems()) {
             for (MeasureStack stack : system.getStacks()) {
@@ -274,15 +327,15 @@ public class PageRhythm
                     logger.debug("Starting {}", range);
                 }
 
-                try {
-                    logger.debug("\n--- Processing {} {} expDur:{}", sn, stack, range.duration);
-                    new StackRhythm(stack).process(range.duration);
-                } catch (Exception ex) {
-                    logger.warn(ct.trans("error.in", stack, ex), ex);
-                }
+                logger.debug("\n--- Processing {} {} expDur:{}", sn, stack, range.duration);
+                processStack(stack, range.duration);
 
                 // End of range?
                 if (sn == range.stopSN) {
+                    if (range.reused && !reusedTimeFits(range)) {
+                        forget(range, rests, system);
+                    }
+
                     if (it.hasNext()) {
                         range = it.next();
                     }
@@ -291,6 +344,25 @@ public class PageRhythm
 
             // Refine voices IDs (and thus display colors) across all measures of the system
             Voices.refineSystem(system);
+        }
+    }
+
+    //--------------//
+    // processStack //
+    //--------------//
+    /**
+     * Process one stack.
+     *
+     * @param stack    the stack to process
+     * @param duration the expected duration of the stack, null if not known
+     */
+    private void processStack (MeasureStack stack,
+                               Rational duration)
+    {
+        try {
+            new StackRhythm(stack).process(duration);
+        } catch (Exception ex) {
+            logger.warn(ct.trans("error.in", stack, ex), ex);
         }
     }
 
@@ -311,6 +383,75 @@ public class PageRhythm
 
         // Refine voices IDs within the containing system
         Voices.refineSystem(stack.getSystem());
+    }
+
+    //--------------//
+    // restChordsOf //
+    //--------------//
+    /**
+     * Report all the rest chords of a range.
+     *
+     * @param range the range at hand
+     * @return the set of its rest chords
+     */
+    private Set<RestChordInter> restChordsOf (Range range)
+    {
+        final Set<RestChordInter> rests = new HashSet<>();
+
+        for (MeasureStack stack : stacksOf(range)) {
+            for (Measure measure : stack.getMeasures()) {
+                rests.addAll(measure.getRestChords());
+            }
+        }
+
+        return rests;
+    }
+
+    //----------------//
+    // reusedTimeFits //
+    //----------------//
+    /**
+     * Report whether the time value reused from a previous sheet fits the measures of the range.
+     *
+     * @param range the range, already processed with this time value
+     * @return true if so
+     */
+    private boolean reusedTimeFits (Range range)
+    {
+        int count = 0; // Number of stacks with some notes or rests to place
+        int wrong = 0; // Number of these stacks that are too long, or with chords left aside
+
+        for (MeasureStack stack : stacksOf(range)) {
+            boolean isFilled = false;
+            boolean isWrong = false;
+
+            for (Measure measure : stack.getMeasures()) {
+                final Quality quality = Quality.of(measure, true);
+                isFilled |= measure.getStandardChords().stream().anyMatch(
+                        chord -> !chord.isMeasureRest());
+                isWrong |= (quality.unplaced() > 0)
+                        || (quality.excess().compareTo(Rational.ZERO) > 0);
+            }
+
+            if (isFilled) {
+                count++;
+
+                if (isWrong) {
+                    wrong++;
+                }
+            }
+        }
+
+        logger.debug("{} reused {} wrong:{}/{}", page, range.timeRational, wrong, count);
+
+        if (timeFits(count, wrong)) {
+            return true;
+        }
+
+        logger.info(
+                ct.trans("time.value.reused.does.not.fit", page, range.timeRational, wrong, count));
+
+        return false;
     }
 
     //----------//
@@ -340,7 +481,56 @@ public class PageRhythm
         return sn;
     }
 
+    //----------//
+    // stacksOf //
+    //----------//
+    /**
+     * Report the stacks of a range.
+     *
+     * @param range the range at hand
+     * @return its stacks, in page order
+     */
+    private List<MeasureStack> stacksOf (Range range)
+    {
+        final List<MeasureStack> stacks = new ArrayList<>();
+
+        for (SystemInfo system : page.getSystems()) {
+            stacks.addAll(system.getStacks());
+        }
+
+        return stacks.subList(range.startSN - 1, range.stopSN);
+    }
+
+    //----------//
+    // timeFits //
+    //----------//
+    /**
+     * Tell whether a reused time value is acceptable, given the number of wrong measures.
+     * <p>
+     * Some measures are always badly read, even with the right time value.
+     *
+     * @param count number of measures with some chords
+     * @param wrong number of these measures that are too long, or with chords that got no time
+     * @return true if acceptable
+     */
+    static boolean timeFits (int count,
+                             int wrong)
+    {
+        return wrong <= (count * constants.maxWrongRatio.getValue());
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio maxWrongRatio = new Constant.Ratio(
+                0.5,
+                "Maximum ratio of wrong measures for a time value reused from a previous sheet");
+    }
 
     //-------//
     // Range //
@@ -370,6 +560,9 @@ public class PageRhythm
 
         /** Inferred measure duration for the range. */
         Rational duration;
+
+        /** True if the time value comes from a previous sheet. */
+        boolean reused;
 
         Range (int startSN,
                AbstractTimeInter ts)
