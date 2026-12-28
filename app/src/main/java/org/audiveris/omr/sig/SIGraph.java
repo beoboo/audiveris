@@ -57,6 +57,7 @@ import java.awt.geom.Area;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -204,6 +205,111 @@ public class SIGraph
         }
     }
 
+    //----------------//
+    // bestCompatible //
+    //----------------//
+    /**
+     * Among items with some mutual conflicts, select the compatible items with the best total value.
+     * <p>
+     * The groups of items not related by any conflict are processed separately, because the number
+     * of all possible selections grows exponentially with the number of conflicts.
+     *
+     * @param concurrents for each item, the indices of its concurrents that appear later
+     * @param values      the (positive) value of each item
+     * @return the indices of the selected items
+     */
+    static BitSet bestCompatible (List<Set<Integer>> concurrents,
+                                  double[] values)
+    {
+        final int n = values.length;
+        final List<BitSet> conflicts = new ArrayList<>(n);
+
+        for (int i = 0; i < n; i++) {
+            conflicts.add(new BitSet(n));
+        }
+
+        for (int i = 0; i < n; i++) {
+            for (int j : concurrents.get(i)) {
+                conflicts.get(i).set(j);
+                conflicts.get(j).set(i);
+            }
+        }
+
+        final BitSet all = new BitSet(n);
+        all.set(0, n);
+
+        return bestCompatible(all, conflicts, values, new HashMap<>());
+    }
+
+    private static BitSet bestCompatible (BitSet items,
+                                          List<BitSet> conflicts,
+                                          double[] values,
+                                          Map<BitSet, BitSet> known)
+    {
+        final BitSet result = new BitSet();
+        final BitSet todo = (BitSet) items.clone();
+
+        while (!todo.isEmpty()) {
+            // Next group of items related by conflicts, and its item with the most conflicts
+            final BitSet group = new BitSet();
+            final BitSet front = new BitSet();
+            front.set(todo.nextSetBit(0));
+
+            int pivot = -1;
+            int pivotCount = -1;
+
+            while (!front.isEmpty()) {
+                final int i = front.nextSetBit(0);
+                front.clear(i);
+                group.set(i);
+
+                final BitSet others = (BitSet) conflicts.get(i).clone();
+                others.and(items);
+
+                if (others.cardinality() > pivotCount) {
+                    pivot = i;
+                    pivotCount = others.cardinality();
+                }
+
+                others.andNot(group);
+                front.or(others);
+            }
+
+            todo.andNot(group);
+
+            if (pivotCount == 0) {
+                result.set(pivot);
+                continue;
+            }
+
+            BitSet best = known.get(group);
+
+            if (best == null) {
+                // Either without the pivot, or with the pivot and thus without its concurrents
+                final BitSet rest = (BitSet) group.clone();
+                rest.clear(pivot);
+                final BitSet without = bestCompatible(rest, conflicts, values, known);
+
+                rest.andNot(conflicts.get(pivot));
+                final BitSet with = bestCompatible(rest, conflicts, values, known);
+                with.set(pivot);
+
+                best = (total(with, values) >= total(without, values)) ? with : without;
+                known.put(group, best);
+            }
+
+            result.or(best);
+        }
+
+        return result;
+    }
+
+    private static double total (BitSet items,
+                                 double[] values)
+    {
+        return items.stream().mapToDouble(i -> values[i]).sum();
+    }
+
     //------------------------//
     // computeContextualGrade //
     //------------------------//
@@ -233,9 +339,8 @@ public class SIGraph
      * It is assumed that all these supporting relations involve the inter as either a target or a
      * source, otherwise a runtime exception is thrown.
      * <p>
-     * There may be mutual exclusion between some partners. In this case, we identify all partitions
-     * of compatible partners and report the best resulting contextual contribution among those
-     * partitions.
+     * There may be mutual exclusion between some partners. In this case, we use the compatible
+     * partners that together provide the best contextual contribution.
      *
      * @param inter    the inter whose contextual grade is to be computed
      * @param supports all supporting relations inter is involved with, some may be in conflict
@@ -272,22 +377,22 @@ public class SIGraph
         }
 
         // Check for mutual exclusion between partners
-        final List<List<Inter>> seqs = getPartitions(inter, partners);
-        double bestCg = 0;
+        Collections.sort(partners, Inters.byReverseGrade);
 
-        for (List<Inter> seq : seqs) {
-            double contribution = 0;
+        final double[] contribs = new double[partners.size()];
 
-            for (Inter partner : seq) {
-                contribution += partnerContrib.get(partner);
-            }
-
-            if (inter.getGrade() != null) {
-                bestCg = Math.max(bestCg, GradeUtil.contextual(inter.getGrade(), contribution));
-            }
+        for (int i = 0; i < contribs.length; i++) {
+            contribs[i] = partnerContrib.get(partners.get(i));
         }
 
-        return bestCg;
+        final BitSet best = bestCompatible(getConcurrents(inter, partners), contribs);
+        double contribution = 0;
+
+        for (int i = best.nextSetBit(0); i >= 0; i = best.nextSetBit(i + 1)) {
+            contribution += contribs[i];
+        }
+
+        return (inter.getGrade() != null) ? GradeUtil.contextual(inter.getGrade(), contribution) : 0;
     }
 
     //-----------------//
@@ -573,6 +678,62 @@ public class SIGraph
         return Graphs.getOppositeVertex(this, relation, inter);
     }
 
+    //----------------//
+    // getConcurrents //
+    //----------------//
+    /**
+     * Report, for each inter of the provided list, the indices of its concurrents that appear
+     * later in the list.
+     *
+     * @param focus  the inter instance, if any, for which partners are looked up
+     * @param inters the provided list of interpretations, with perhaps some mutual exclusion
+     *               relations.
+     * @return the sets of indices, parallel to the provided list
+     */
+    private List<Set<Integer>> getConcurrents (Inter focus,
+                                               List<Inter> inters)
+    {
+        final int n = inters.size();
+        final List<Inter> stems = (focus instanceof HeadInter) ? stemsOf(inters) : null;
+
+        // Map inter -> concurrents of inter (that appear later within the provided list)
+        List<Set<Integer>> concurrentSets = new ArrayList<>();
+
+        for (int i = 0; i < n; i++) {
+            Inter inter = inters.get(i);
+            Set<Integer> concurrents = new LinkedHashSet<>();
+            concurrentSets.add(concurrents);
+
+            for (Relation rel : getExclusions(inter)) {
+                Inter concurrent = getOppositeInter(inter, rel);
+
+                // Check whether this concurrent belongs to (and appears later in) the inters list
+                int ic = inters.indexOf(concurrent);
+
+                if (ic > i) {
+                    concurrents.add(ic);
+                }
+            }
+
+            //TODO: this is a hack that should be removed when
+            // multiple stems for a head are correctly filtered out.
+            // We assume that the various stems are potential partners of the focused head
+            // and thus all stems are concurrent of one another
+            if (focus instanceof HeadInter && inter instanceof StemInter) {
+                // Flag all other stems, if any, as concurrents of this one
+                for (Inter stem : stems) {
+                    int ic = inters.indexOf(stem);
+
+                    if (ic > i) {
+                        concurrents.add(ic);
+                    }
+                }
+            }
+        }
+
+        return concurrentSets;
+    }
+
     //---------------//
     // getPartitions //
     //---------------//
@@ -592,46 +753,11 @@ public class SIGraph
         Collections.sort(inters, Inters.byReverseGrade);
 
         final int n = inters.size();
-        final List<Inter> stems = (focus instanceof HeadInter) ? stemsOf(inters) : null;
         final List<List<Inter>> result = new ArrayList<>();
 
-        // Map inter -> concurrents of inter (that appear later within the provided list)
-        List<Set<Integer>> concurrentSets = new ArrayList<>();
-        boolean conflictDetected = false;
-
-        for (int i = 0; i < n; i++) {
-            Inter inter = inters.get(i);
-            Set<Integer> concurrents = new LinkedHashSet<>();
-            concurrentSets.add(concurrents);
-
-            for (Relation rel : getExclusions(inter)) {
-                Inter concurrent = getOppositeInter(inter, rel);
-
-                // Check whether this concurrent belongs to (and appears later in) the inters list
-                int ic = inters.indexOf(concurrent);
-
-                if (ic > i) {
-                    concurrents.add(ic);
-                    conflictDetected = true;
-                }
-            }
-
-            //TODO: this is a hack that should be removed when
-            // multiple stems for a head are correctly filtered out.
-            // We assume that the various stems are potential partners of the focused head
-            // and thus all stems are concurrent of one another
-            if (focus instanceof HeadInter && inter instanceof StemInter) {
-                // Flag all other stems, if any, as concurrents of this one
-                for (Inter stem : stems) {
-                    int ic = inters.indexOf(stem);
-
-                    if (ic > i) {
-                        concurrents.add(ic);
-                        conflictDetected = true;
-                    }
-                }
-            }
-        }
+        // For each inter, its concurrents that appear later within the provided list
+        final List<Set<Integer>> concurrentSets = getConcurrents(focus, inters);
+        final boolean conflictDetected = concurrentSets.stream().anyMatch(c -> !c.isEmpty());
 
         // If no conflict was detected, the provided collection is a single partition
         if (!conflictDetected) {
