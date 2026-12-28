@@ -166,6 +166,9 @@ For every physical part checked against a logical part:
 (number of staves, staff-line counts, staff small attribute if any).
 - If a physical part name has been recognized or assigned, it is compared, ignoring case,
 with logical name or logical abbreviation.
+If no system in the score has more than one part, the names are not compared: a text which changes
+from one system to the next is then a label of the music, like the key of an exercise,
+rather than an instrument name.
 - If physical and logical do not match, check is made against the next logical if any.
 
 Within every system, this part checking is performed as follows:

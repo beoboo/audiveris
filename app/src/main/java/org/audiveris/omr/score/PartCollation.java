@@ -60,6 +60,9 @@ import java.util.Set;
  * Hence a name is accepted in full or abbreviated, and despite a digit read for a letter
  * (see {@link PartNames}), while a name with no letters at all is ignored. A logical part
  * whose name was not read takes a named part only when no other logical part matches it.
+ * <li>Names are not used at all when no system has more than one part.
+ * There are no parts to tell apart then, and a text that changes from one system to the next is a
+ * label of the music (the key of an exercise, "in rilievo"), not the name of an instrument.
  * </ul>
  *
  * @author Hervé Bitteur
@@ -93,6 +96,11 @@ public class PartCollation
      * Are the score LogicalPart's locked?.
      */
     private boolean logicalsLocked;
+
+    /**
+     * Can the names tell a part from another?.
+     */
+    private boolean namesUsed;
 
     //~ Constructors -------------------------------------------------------------------------------
 
@@ -220,6 +228,10 @@ public class PartCollation
      */
     private void collate (List<List<PartRef>> sequences)
     {
+        // Names are useful only if there are several parts to choose from
+        namesUsed = (logicalsLocked && (records.size() > 1)) //
+                || sequences.stream().anyMatch(sequence -> sequence.size() > 1);
+
         // Piano-like part record found, if any
         Record biRecord = null;
 
@@ -272,8 +284,39 @@ public class PartCollation
         }
 
         if (!logicalsLocked) {
+            if (!namesUsed) {
+                discardLabels(sequences);
+            }
+
             // Assign ids to logical parts
             renumberRecords();
+        }
+    }
+
+    //---------------//
+    // discardLabels //
+    //---------------//
+    /**
+     * Leave the logical parts without a name if the names read in the score do not match, since
+     * they are then labels of the music rather than the name of its only part.
+     *
+     * @param sequences the sequences of parts, with a single part in each sequence
+     */
+    private void discardLabels (List<List<PartRef>> sequences)
+    {
+        final List<String> names = sequences.stream() //
+                .flatMap(List::stream) //
+                .map(PartRef::getName) //
+                .filter(PartNames::isReadable) //
+                .toList();
+
+        if (names.stream().anyMatch(name -> !PartNames.match(names.get(0), name))) {
+            logger.debug("Labels {} are not part names", names);
+
+            for (Record record : records) {
+                record.logical.setName(null);
+                record.logical.setAbbreviation(null);
+            }
         }
     }
 
@@ -341,7 +384,7 @@ public class PartCollation
                 }
 
                 // Check candidate name
-                final double fit = nameFit(partRef.getName(), logical);
+                final double fit = namesUsed ? nameFit(partRef.getName(), logical) : 1;
                 if (fit == 0) {
                     logger.debug("    Name incompatibility");
                     continue;
