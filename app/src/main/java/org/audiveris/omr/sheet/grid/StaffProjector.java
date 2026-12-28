@@ -539,13 +539,11 @@ public class StaffProjector
      * @param rawStart starting abscissa at peak threshold
      * @param rawStop  stopping abscissa at peak threshold
      * @param maxRight maximum abscissa on right
-     * @param incipit  true if staff lines may run on the left of the brace
      * @return a peak with proper abscissa values, or null
      */
     private StaffPeak createBracePeak (int rawStart,
                                        int rawStop,
-                                       int maxRight,
-                                       boolean incipit)
+                                       int maxRight)
     {
         // Extend left abscissa until a blank (no-staff) or image left side is reached
         Blank leftBlank = null;
@@ -560,7 +558,7 @@ public class StaffProjector
 
         // The blank found on the left of an incipit says nothing about the brace,
         // whose left side is then the bottom of its slope.
-        if (incipit && (leftBlank != null) && ((rawStop - leftBlank.stop) >= params.maxBracePeakWidth)) {
+        if ((leftBlank != null) && ((rawStop - leftBlank.stop) >= params.maxBracePeakWidth)) {
             leftBlank = null;
         }
 
@@ -1004,12 +1002,10 @@ public class StaffProjector
      *
      * @param minLeft  provided minimum abscissa on left
      * @param maxRight provided maximum abscissa on right
-     * @param incipit  true if staff lines may run on the left of the brace
      * @return a brace peak, or null
      */
     public StaffPeak findBracePeak (int minLeft,
-                                    int maxRight,
-                                    boolean incipit)
+                                    int maxRight)
     {
         final int minValue = params.braceThreshold;
         final Blank leftBlank = endingBlanks.get(LEFT);
@@ -1058,13 +1054,13 @@ public class StaffProjector
             } else if (!valleyHit) {
                 valleyHit = true;
             } else if (braceStop != -1) {
-                return createBracePeak(braceStart, braceStop, maxRight, incipit);
+                return createBracePeak(braceStart, braceStop, maxRight);
             }
         }
 
         // Brace peak on going (stuck on left side of image)?
         if (braceStart >= 0) {
-            return createBracePeak(braceStart, braceStop, maxRight, incipit);
+            return createBracePeak(braceStart, braceStop, maxRight);
         }
 
         return null;
@@ -1245,6 +1241,27 @@ public class StaffProjector
         }
 
         return chunk;
+    }
+
+    //----------------//
+    // getIncipitLeft //
+    //----------------//
+    /**
+     * Report where the incipit printed before the staff begins, if its lines run up to the
+     * provided brace.
+     *
+     * @param brace the brace peak
+     * @return the left abscissa of the incipit lines, or null if there are none
+     */
+    public Integer getIncipitLeft (StaffPeak brace)
+    {
+        int left = brace.getStart();
+
+        while ((left > 0) && (projection.getValue(left - 1) > params.blankThreshold)) {
+            left--;
+        }
+
+        return ((brace.getStart() - left) >= params.maxBracePeakWidth) ? left : null;
     }
 
     //-------------//

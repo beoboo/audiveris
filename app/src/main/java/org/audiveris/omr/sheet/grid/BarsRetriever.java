@@ -1072,8 +1072,7 @@ public class BarsRetriever
                 int minLeft = Math.max(
                         0,
                         maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
-                final boolean incipit = staff.getIncipitLeft() != null;
-                StaffPeak bracePeak = lookForBracePeak(staff, minLeft, maxRight, incipit);
+                StaffPeak bracePeak = lookForBracePeak(staff, minLeft, maxRight);
 
                 // The bars that open the system are all marked as staff end, a brace mistaken for
                 // the first of them included, so the first peak may be a brace portion even when
@@ -1086,7 +1085,7 @@ public class BarsRetriever
                     minLeft = Math.max(
                             0,
                             maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
-                    bracePeak = lookForBracePeak(staff, minLeft, maxRight, incipit);
+                    bracePeak = lookForBracePeak(staff, minLeft, maxRight);
 
                     if (bracePeak != null) {
                         final boolean wasStart = firstPeak.isStaffEnd(LEFT);
@@ -1105,6 +1104,10 @@ public class BarsRetriever
 
                 if (bracePeak != null) {
                     projector.setBracePeak(bracePeak);
+
+                    if (staff.getIncipitLeft() == null) {
+                        staff.setIncipitLeft(projector.getIncipitLeft(bracePeak));
+                    }
                 }
             }
         }
@@ -1244,6 +1247,9 @@ public class BarsRetriever
      * (This should be double-checked with gap being free of staff lines, but at this point staff
      * lines are not yet fully defined, and projection may be biased by brace touching next bar).
      * <p>
+     * The first full column does not need to be connected if it stands right after a brace: the ink
+     * of its bar is then missing somewhere between two staves, or the bar is leaning.
+     * <p>
      * When there is no first bar group, use only staff lines horizontal limits as the staff limit.
      * <p>
      * All staves are required first, because the lines of a staff may seem to start too early if
@@ -1276,6 +1282,7 @@ public class BarsRetriever
         final List<BarColumn> columns = columnMap.get(system);
         final List<BarColumn> startGroup = new ArrayList<>(); // Whole starting group
         BarColumn startColumn = null; // Last full column (within same group as first full)
+        boolean firstFull = true; // Is this the first full column?
 
         for (int i = 0; i < columns.size(); i++) {
             final BarColumn column = columns.get(i);
@@ -1291,10 +1298,14 @@ public class BarsRetriever
                     }
                 }
 
-                if (ignorePartials ? column.isConnectedOnFullWidth() : column.isFullyConnected()) {
+                // The ink of the very first bar may be worn between the staves joined by a brace
+                if ((ignorePartials ? column.isConnectedOnFullWidth() : column.isFullyConnected())
+                        || (firstFull && hasBraceBefore(column.getPeaks()))) {
                     startColumn = column;
                     startGroup.add(column);
                 }
+
+                firstFull = false;
             }
         }
 
@@ -1899,11 +1910,7 @@ public class BarsRetriever
             final int minLeft = Math.max(
                     0,
                     maxRight - (params.maxBracePeakWidth + params.maxBraceBarGap));
-            final StaffPeak portion = lookForBracePeak(
-                    peak.getStaff(),
-                    minLeft,
-                    maxRight,
-                    true);
+            final StaffPeak portion = lookForBracePeak(peak.getStaff(), minLeft, maxRight);
 
             if ((above != null) && (portion != null) //
                     && (above.isBraceEnd(TOP) || above.isSet(BRACE_MIDDLE)) //
@@ -1915,6 +1922,25 @@ public class BarsRetriever
         }
 
         return false;
+    }
+
+    //-------------//
+    // hasInnerBar //
+    //-------------//
+    /**
+     * Check whether the provided staff has a barline, besides those that open the system.
+     *
+     * @param staff the staff to check
+     * @return true if so
+     */
+    private boolean hasInnerBar (Staff staff)
+    {
+        final StaffProjector projector = projectorOf(staff);
+        final List<StaffPeak> peaks = projector.getPeaks();
+        final int iStart = projector.getStartPeakIndex();
+
+        return peaks.subList(iStart + 1, peaks.size()).stream() //
+                .anyMatch(peak -> !peak.isStaffEnd(LEFT));
     }
 
     //-------------//
@@ -1992,6 +2018,11 @@ public class BarsRetriever
      * Braced staves represent a single part when the count of braced staves is 2 (to be improved?)
      * and they are internally connected but not connected to external staves (a partial staff is
      * not considered).
+     * <p>
+     * In a system made of just these two staves, the lack of connection says nothing when there is
+     * no barline after the start of the system (a fragment, a cadenza).
+     * The stems of both hands may look like barlines there, hence the staves are also accepted if
+     * the staves of another such system in the sheet are connected.
      *
      * @param pg the brace PartGroup to check
      * @return true if check is positive
@@ -2016,9 +2047,46 @@ public class BarsRetriever
         return !isOutwardConnected(firstStaff, TOP) // Not connected above
                 && !isOutwardConnected(lastStaff, BOTTOM) // Not connected below
                 && (isPartConnected(firstStaff, BOTTOM) // Either internally connected
+                        || isUnbarredPair(firstStaff, lastStaff) // Or no barline to connect them
                         || // Or accept lack of internal connection
                         sheet.getStub().getProcessingSwitches().getValue(
                                 ProcessingSwitch.disconnectedBracedParts));
+    }
+
+    //----------------//
+    // isUnbarredPair //
+    //----------------//
+    /**
+     * Check whether the lack of connection between two braced staves says nothing about them: they
+     * are alone in their system, and either there is no barline that could connect them, or the
+     * staves of a similar system in the sheet are connected.
+     *
+     * @param firstStaff the upper staff
+     * @param lastStaff  the lower staff
+     * @return true if so
+     */
+    private boolean isUnbarredPair (Staff firstStaff,
+                                    Staff lastStaff)
+    {
+        final SystemInfo pair = firstStaff.getSystem();
+
+        if (pair.getStaves().size() != 2) {
+            return false;
+        }
+
+        if (!hasInnerBar(firstStaff) && !hasInnerBar(lastStaff)) {
+            return true;
+        }
+
+        for (SystemInfo system : sheet.getSystems()) {
+            if ((system != pair) && (system.getStaves().size() == 2) //
+                    && (projectorOf(system.getFirstStaff()).getBracePeak() != null) //
+                    && isPartConnected(system.getFirstStaff(), BOTTOM)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     //------------------//
@@ -2030,16 +2098,14 @@ public class BarsRetriever
      * @param staff    the staff to process
      * @param minLeft  minimum abscissa on left
      * @param maxRight maximum abscissa on right
-     * @param incipit  true if an incipit may stand on the left of the brace
      * @return the brace portion found, or null
      */
     private StaffPeak lookForBracePeak (Staff staff,
                                         int minLeft,
-                                        int maxRight,
-                                        boolean incipit)
+                                        int maxRight)
     {
         final StaffProjector projector = projectorOf(staff);
-        final StaffPeak bracePeak = projector.findBracePeak(minLeft, maxRight, incipit);
+        final StaffPeak bracePeak = projector.findBracePeak(minLeft, maxRight);
 
         if (bracePeak == null) {
             return null;
@@ -2652,6 +2718,8 @@ public class BarsRetriever
     //--------------------//
     /**
      * On multi-staff system, purge isolated bars (bars aligned with nothing).
+     * <p>
+     * The bars that open the system are kept: a brace may have been needed to recognize them.
      */
     private void purgeUnalignedBars ()
     {
@@ -2664,7 +2732,8 @@ public class BarsRetriever
                 final StaffProjector projector = projectorOf(staff);
 
                 for (StaffPeak peak : new ArrayList<>(projector.getPeaks())) {
-                    if (peakGraph.containsVertex(peak) && peakGraph.edgesOf(peak).isEmpty()) {
+                    if (!peak.isStaffEnd(LEFT) && peakGraph.containsVertex(peak)
+                            && peakGraph.edgesOf(peak).isEmpty()) {
                         if (peak.isVip()) {
                             logger.info("VIP unaligned {}", peak);
                         }
