@@ -24,6 +24,10 @@ package org.audiveris.omr.score;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.PartwiseBuilder.ChordSpot;
 import org.audiveris.omr.score.PartwiseBuilder.OctaveShiftEnds;
+import org.audiveris.proxymusic.Direction;
+import org.audiveris.proxymusic.DirectionType;
+import org.audiveris.proxymusic.ScorePartwise;
+import org.audiveris.proxymusic.util.Marshalling;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -32,13 +36,20 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import org.w3c.dom.Document;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Collections;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 /**
  * Unit tests for the clef that {@link PartwiseBuilder} takes as the clef which opens a system,
  * when it was not retrieved as a header clef: it must stand before any chord of its measure;
- * and for the chords where the start and the stop of an octave shift are written.
+ * for the chords where the start and the stop of an octave shift are written;
+ * and for the words of a direction, such as D.C.
  */
 public class PartwiseBuilderTest
 {
@@ -96,6 +107,40 @@ public class PartwiseBuilderTest
         assertNull(
                 OctaveShiftEnds.of(
                         Arrays.asList(spot(1, 1, Rational.ZERO, Rational.QUARTER, false))));
+    }
+
+    /** The words D.C. are written as a words element, in a file that can be read again. */
+    @Test
+    public void testAddWords ()
+        throws Exception
+    {
+        final DirectionType directionType = new DirectionType();
+        PartwiseBuilder.addWords(directionType, "D.C.");
+
+        final Direction direction = new Direction();
+        direction.getDirectionType().add(directionType);
+
+        final ScorePartwise.Part.Measure measure = new ScorePartwise.Part.Measure();
+        measure.getNoteOrBackupOrForward().add(direction);
+
+        final ScorePartwise.Part part = new ScorePartwise.Part();
+        part.getMeasure().add(measure);
+
+        final ScorePartwise score = new ScorePartwise();
+        score.getPart().add(part);
+
+        final ByteArrayOutputStream os = new ByteArrayOutputStream();
+        Marshalling.marshal(score, os, false, 2);
+
+        // No access to the DTD on the web
+        final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+
+        final Document document = factory.newDocumentBuilder().parse(
+                new ByteArrayInputStream(os.toByteArray()));
+        assertEquals(1, document.getElementsByTagName("words").getLength());
+        assertEquals("D.C.", document.getElementsByTagName("words").item(0).getTextContent());
     }
 
     private static ChordSpot spot (int measure,

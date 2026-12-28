@@ -402,6 +402,25 @@ public class PartwiseBuilder
         getNotations().getTiedOrSlurOrTuplet().add(pmSlur);
     }
 
+    //----------//
+    // addWords //
+    //----------//
+    /**
+     * Add a words element to the provided direction type.
+     * <p>
+     * It must be a FormattedTextId: a plain FormattedText in this list makes an invalid file.
+     *
+     * @param directionType the direction type to populate
+     * @param value         the words to write
+     */
+    static void addWords (DirectionType directionType,
+                          String value)
+    {
+        final FormattedTextId words = new FormattedTextId();
+        words.setValue(value);
+        directionType.getWordsOrSymbol().add(words);
+    }
+
     //-----------//
     // buildClef //
     //-----------//
@@ -2252,9 +2271,7 @@ public class PartwiseBuilder
                 }
 
                 case DA_CAPO -> {
-                    FormattedText text = new FormattedText();
-                    text.setValue("D.C.");
-                    directionType.getWordsOrSymbol().add(text);
+                    addWords(directionType, "D.C.");
                     sound.setDacapo(YesNo.YES);
                 }
 
@@ -2266,9 +2283,7 @@ public class PartwiseBuilder
                     //	</direction-type>
                     //	<sound dalsegno="9"/>
                     //  </direction>
-                    FormattedText text = new FormattedText();
-                    text.setValue("D.S.");
-                    directionType.getWordsOrSymbol().add(text);
+                    addWords(directionType, "D.S.");
 
                     //TODO: we need to point back to id of measure where segno is located
                     ///sound.setDalsegno(measureId); // NO, not this measure, but the target measure!
