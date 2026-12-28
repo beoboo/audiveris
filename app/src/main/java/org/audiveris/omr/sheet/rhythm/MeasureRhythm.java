@@ -58,9 +58,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import static java.util.stream.Collectors.toList;
@@ -131,6 +134,9 @@ public class MeasureRhythm
     /** True to start the measure with the chords that follow a measure-long chord. */
     private final boolean heldStart;
 
+    /** True to make sure that the time of a slot is later than the time of the previous slot. */
+    private final boolean strictOrder;
+
     /** Chords moved to the start of the measure, under a measure-long chord. */
     private final Set<AbstractChordInter> movedChords = new LinkedHashSet<>();
 
@@ -165,7 +171,7 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
-        this(measure, implicitTuplets, 0, false, false);
+        this(measure, implicitTuplets, 0, false, false, false);
     }
 
     /**
@@ -179,18 +185,22 @@ public class MeasureRhythm
      * @param guessTimes      true to guess a time offset for a chord that would get none
      * @param heldStart       true to start the measure with the chords that follow a measure-long
      *                        chord
+     * @param strictOrder     true to make sure that the time of a slot is later than the time of
+     *                        the previous slot
      */
     private MeasureRhythm (Measure measure,
                            boolean implicitTuplets,
                            int beamTuplets,
                            boolean guessTimes,
-                           boolean heldStart)
+                           boolean heldStart,
+                           boolean strictOrder)
     {
         this.measure = measure;
         this.implicitTuplets = implicitTuplets;
         this.beamTuplets = beamTuplets;
         this.guessTimes = guessTimes;
         this.heldStart = heldStart;
+        this.strictOrder = strictOrder;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
@@ -561,6 +571,31 @@ public class MeasureRhythm
         return false;
     }
 
+    //--------------//
+    // getPastTimes //
+    //--------------//
+    /**
+     * Report the time values that are too early for a slot, because they are not later than the
+     * previous slot.
+     *
+     * @param times        the time values inferred for the slot
+     * @param previousTime the time of the previous slot, null if not known
+     * @return the values that are too early, none if there is no later value to choose
+     */
+    static List<Rational> getPastTimes (Collection<Rational> times,
+                                        Rational previousTime)
+    {
+        if (previousTime == null) {
+            return List.of();
+        }
+
+        final List<Rational> past = times.stream() //
+                .filter(time -> time.compareTo(previousTime) <= 0) //
+                .toList();
+
+        return (past.size() < times.size()) ? past : List.of();
+    }
+
     //-----------------//
     // isHeldFromStart //
     //-----------------//
@@ -815,7 +850,13 @@ public class MeasureRhythm
             return null;
         }
 
-        final MeasureRhythm rhythm = new MeasureRhythm(measure, false, minSize, guessTimes, false);
+        final MeasureRhythm rhythm = new MeasureRhythm(
+                measure,
+                false,
+                minSize,
+                guessTimes,
+                false,
+                false);
         final boolean ok = rhythm.process();
         final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
 
@@ -848,7 +889,7 @@ public class MeasureRhythm
      */
     static Quality processWithGuess (Measure measure)
     {
-        final boolean ok = new MeasureRhythm(measure, false, 0, true, false).process();
+        final boolean ok = new MeasureRhythm(measure, false, 0, true, false, false).process();
 
         return Quality.of(measure, ok);
     }
@@ -879,11 +920,51 @@ public class MeasureRhythm
                 implicitTuplets,
                 beamTuplets ? 3 : 0,
                 false,
-                true);
+                true,
+                false);
 
         return rhythm.process() && !rhythm.movedChords.isEmpty() //
                 && rhythm.movedChords.stream().allMatch(
                         ch -> expected.equals(ch.getVoice().getLastChord().getEndTime()));
+    }
+
+    //------------------------//
+    // processWithStrictOrder //
+    //------------------------//
+    /**
+     * Process a measure where two chords printed one after the other never start together.
+     * <p>
+     * With several voices that move together, two successive chords can each follow a different
+     * voice that has just ended. They then get the same time offset, and the measure is too short.
+     * <p>
+     * This reading makes sense only if the measure gets exactly filled by a voice with a chord that
+     * gets another time offset. Another voice may well stop before.
+     *
+     * @param measure the measure to process, already processed as usual
+     * @return true if this reading applies and is correct
+     */
+    static boolean processWithStrictOrder (Measure measure)
+    {
+        final Rational expected = measure.getStack().getExpectedDuration();
+
+        if (expected == null) {
+            return false;
+        }
+
+        final Map<AbstractChordInter, Rational> plain = new LinkedHashMap<>();
+        measure.getStandardChords().forEach(ch -> plain.put(ch, ch.getTimeOffset()));
+
+        if (!new MeasureRhythm(measure, false, 0, false, false, true).process()) {
+            return false;
+        }
+
+        final List<AbstractChordInter> moved = plain.entrySet().stream() //
+                .filter(e -> !Objects.equals(e.getValue(), e.getKey().getTimeOffset())) //
+                .map(Entry::getKey) //
+                .toList();
+
+        return moved.stream().anyMatch(
+                ch -> expected.equals(ch.getVoice().getLastChord().getEndTime()));
     }
 
     //-----------------------//
@@ -1315,8 +1396,8 @@ public class MeasureRhythm
         /**
          * Make sure every narrow slot has just one time value.
          * <p>
-         * If several time values are inferred, pick up the lowest one and reject the mappings
-         * that led to other values.
+         * If several time values are inferred, pick up the lowest one that is later than the
+         * previous slot, and reject the mappings that led to other values.
          *
          * @return true if OK, false if some mapping has been rejected.
          */
@@ -1341,6 +1422,11 @@ public class MeasureRhythm
                         // Several values
                         default -> {
                             logger.debug("Times {}", times);
+
+                            if (strictOrder) {
+                                ok &= discardPastTimes(times);
+                            }
+
                             // Check delta ratio since previous synchro (w/o slot time)
                             ok &= analyzeTimes(times);
 
@@ -1442,6 +1528,37 @@ public class MeasureRhythm
             return delta1.divides(delta2);
         }
 
+        //------------------//
+        // discardPastTimes //
+        //------------------//
+        /**
+         * Discard the time values that are not later than the previous slot, provided that there
+         * is a later one, and reject the mappings that led to them.
+         * <p>
+         * When several voices move together, say after a rest in each of them, the first chord
+         * continues one voice. The next chord could continue another one, which ended at the same
+         * time, but these two chords printed one after the other cannot start together.
+         *
+         * @param times (input/output) the map of detected times, not empty
+         * @return true if OK, false if some mapping has been rejected.
+         */
+        private boolean discardPastTimes (TreeMap<Rational, List<AbstractChordInter>> times)
+        {
+            final Rational previousTime = getPreviousTime();
+            boolean ok = true;
+
+            for (Rational time : getPastTimes(times.keySet(), previousTime)) {
+                for (AbstractChordInter ch : times.remove(time)) {
+                    final ChordPair cp = new ChordPair(ch, mapping.ref(ch), null);
+                    logger.debug("Blacklisting {}, not later than {}", cp, previousTime);
+                    blackList.add(cp);
+                    ok = false;
+                }
+            }
+
+            return ok;
+        }
+
         //---------------//
         // dumpRookieMap //
         //---------------//
@@ -1524,6 +1641,35 @@ public class MeasureRhythm
                     });
 
             return siblings;
+        }
+
+        //-----------------//
+        // getPreviousTime //
+        //-----------------//
+        /**
+         * Report the time offset of the closest previous slot which has one.
+         *
+         * @return the previous slot time, null if there is none
+         */
+        private Rational getPreviousTime ()
+        {
+            for (int i = slots.indexOf(slot) - 1; i >= 0; i--) {
+                Rational latest = null;
+
+                for (MeasureSlot narrow : slots.get(i).getMembers()) {
+                    final Rational time = narrow.getTimeOffset();
+
+                    if ((time != null) && ((latest == null) || (time.compareTo(latest) > 0))) {
+                        latest = time;
+                    }
+                }
+
+                if (latest != null) {
+                    return latest;
+                }
+            }
+
+            return null;
         }
 
         //--------------//

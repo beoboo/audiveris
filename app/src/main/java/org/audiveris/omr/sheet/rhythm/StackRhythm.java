@@ -309,6 +309,13 @@ public class StackRhythm
                 return true;
             }
 
+            // Is it short because some successive chords were given the same time?
+            if (MeasureRhythm.processWithStrictOrder(measure)) {
+                logger.debug("{} read with strict order", measure);
+
+                return true;
+            }
+
             // Is it short because true rests were purged? If not, back to the plain reading
             return WeakRests.recover(measure) || new MeasureRhythm(measure).process();
         }
@@ -361,6 +368,13 @@ public class StackRhythm
 
                 return true;
             }
+        }
+
+        // Some successive chords with the same time?
+        if (MeasureRhythm.processWithStrictOrder(measure)) {
+            logger.debug("{} read with strict order", measure);
+
+            return true;
         }
 
         // True rests that were purged because of their low grade?

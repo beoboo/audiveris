@@ -32,7 +32,7 @@ import org.junit.Test;
 import java.util.List;
 
 /**
- * Unit tests for the choice between two readings of the same measure, and for guessed times.
+ * Unit tests for the choice between two readings of the same measure, and for the choice of times.
  */
 public class MeasureRhythmTest
 {
@@ -97,6 +97,33 @@ public class MeasureRhythmTest
         final List<Rational> half = List.of(new Rational(1, 2));
         assertFalse(MeasureRhythm.isHeldFromStart(half, new Rational(1, 2), 150, 100));
         assertFalse(MeasureRhythm.isHeldFromStart(half, null, 87, 78));
+    }
+
+    /**
+     * Two chords after rests that end together in several voices: the second chord follows the
+     * first one, rather than another rest.
+     */
+    @Test
+    public void testGetPastTimes ()
+    {
+        final Rational half = new Rational(1, 2);
+        final Rational previous = new Rational(3, 8);
+        assertEquals(
+                List.of(previous),
+                MeasureRhythm.getPastTimes(List.of(previous, half), previous));
+        assertEquals(
+                List.of(EIGHTH, previous),
+                MeasureRhythm.getPastTimes(List.of(EIGHTH, previous, half), previous));
+    }
+
+    /** Nothing is discarded when no later time would be left, or with no previous slot. */
+    @Test
+    public void testGetPastTimes_noChoice ()
+    {
+        final Rational half = new Rational(1, 2);
+        assertEquals(List.of(), MeasureRhythm.getPastTimes(List.of(EIGHTH, half), half));
+        assertEquals(List.of(), MeasureRhythm.getPastTimes(List.of(EIGHTH, half), null));
+        assertEquals(List.of(), MeasureRhythm.getPastTimes(List.of(half), EIGHTH));
     }
 
     /**
