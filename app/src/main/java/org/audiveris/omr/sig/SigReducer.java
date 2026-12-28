@@ -2496,7 +2496,14 @@ public class SigReducer
     public void reduceFoundations ()
     {
         system.getFalseHeads().clear();
+
+        final List<Inter> blackHeads = sig.inters(
+                (inter) -> (inter.getShape() == Shape.NOTEHEAD_BLACK) //
+                        && (inter.getGrade() >= constants.minLostBlackGrade.getValue()));
+
         reduce(new AdapterForFoundations());
+
+        restoreBlackHeads(blackHeads);
     }
 
     //-------------------------//
@@ -2705,6 +2712,157 @@ public class SigReducer
                 sig.addEdge(head, stem, newRel);
             }
         }
+    }
+
+    //-------------------//
+    // restoreBlackHeads //
+    //-------------------//
+    /**
+     * Turn a void head back into the black head which was the better reading of the same ink.
+     * <p>
+     * A black head is often matched by the void template as well, though with a much lower grade.
+     * The black candidate normally wins, unless it gets removed for a reason of its own: in dense
+     * music, it can be linked to the stem of the next chord, or conflict with this stem.
+     * The void candidate, linked to the proper stem, is then the only one left, and the note
+     * is read twice too long.
+     * <p>
+     * A real void head may have a black head next to it, but this one is still there.
+     * Or it may look black when its hole is nearly filled with ink, so when another head of the
+     * same stem can only be a void one, this head is void as well.
+     *
+     * @param blackHeads the good black candidates before reduction
+     */
+    private void restoreBlackHeads (List<Inter> blackHeads)
+    {
+        final Map<HeadInter, HeadInter> blacks = new LinkedHashMap<>();
+
+        for (Inter inter : sig.inters(Shape.NOTEHEAD_VOID)) {
+            final HeadInter head = (HeadInter) inter;
+            final HeadInter black = lookupLostBlack(head, blackHeads);
+
+            if (black != null) {
+                blacks.put(head, black);
+            }
+        }
+
+        // Discard the heads of a chord which has a true void head
+        final List<HeadInter> heads = new ArrayList<>(blacks.keySet());
+        heads.removeIf(
+                head -> head.getStems().stream() //
+                        .flatMap(stem -> stem.getHeads().stream()) //
+                        .anyMatch(
+                                h -> (h.getShape() == Shape.NOTEHEAD_VOID) //
+                                        && !blacks.containsKey(h)));
+
+        // A replaced head may leave room for the next one of the same chord, so try them again
+        boolean modified;
+
+        do {
+            modified = false;
+
+            for (Iterator<HeadInter> it = heads.iterator(); it.hasNext();) {
+                final HeadInter head = it.next();
+                final HeadInter black = blacks.get(head);
+
+                if (isFree(black, head)) {
+                    if (head.isVip() || black.isVip()) {
+                        logger.info("VIP {} replaced by {}", head, black);
+                    }
+
+                    replaceHead(head, black);
+                    it.remove();
+                    modified = true;
+                }
+            }
+        } while (modified);
+    }
+
+    //--------//
+    // isFree //
+    //--------//
+    /**
+     * Check that the ink of a removed candidate is not used by another head.
+     *
+     * @param candidate the removed candidate
+     * @param head      the head to be replaced by this candidate
+     * @return true if there is no other head there
+     */
+    private boolean isFree (HeadInter candidate,
+                            HeadInter head)
+    {
+        return sig.inters(HeadInter.class).stream().noneMatch(
+                other -> (other != head) && candidate.overlaps(other));
+    }
+
+    //-----------------//
+    // lookupLostBlack //
+    //-----------------//
+    /**
+     * Look for a much better black candidate, now removed, on the ink of the provided void head.
+     *
+     * @param head       the void head
+     * @param blackHeads the good black candidates before reduction
+     * @return the best candidate found, or null if there is none
+     */
+    private HeadInter lookupLostBlack (HeadInter head,
+                                       List<Inter> blackHeads)
+    {
+        final double minGrade = head.getGrade() + constants.minLostBlackGain.getValue();
+        HeadInter best = null;
+
+        for (Inter inter : blackHeads) {
+            final HeadInter black = (HeadInter) inter;
+
+            if (black.isRemoved() //
+                    && (black.getStaff() == head.getStaff()) //
+                    && (black.getGrade() >= minGrade) //
+                    && ((best == null) || (black.getGrade() > best.getGrade())) //
+                    && black.overlaps(head)) {
+                best = black;
+            }
+        }
+
+        return best;
+    }
+
+    //-------------//
+    // replaceHead //
+    //-------------//
+    /**
+     * Give a head the shape, the location and the grade of another candidate for the same note.
+     * <p>
+     * The stems of the head are kept, and extended or shortened if needed.
+     *
+     * @param head  the head to modify
+     * @param model the candidate to copy
+     */
+    private void replaceHead (HeadInter head,
+                              HeadInter model)
+    {
+        final Map<StemInter, Integer> dirs = new LinkedHashMap<>();
+        head.getStems().forEach(stem -> dirs.put(stem, stem.computeDirection()));
+
+        final int dy = model.getBounds().y - head.getBounds().y;
+
+        for (Relation rel : sig.getRelations(head, HeadStemRelation.class)) {
+            final HeadStemRelation link = (HeadStemRelation) rel;
+            final Point2D ext = link.getExtensionPoint();
+
+            if (ext != null) {
+                link.setExtensionPoint(new Point2D.Double(ext.getX(), ext.getY() + dy));
+            }
+        }
+
+        head.copyFrom(model);
+
+        dirs.forEach( (stem,
+                       dir) -> {
+            if (dir != 0) {
+                stem.refineHeadEnd(dir);
+            }
+        });
+
+        sig.computeContextualGrade(head);
     }
 
     //----------------------//
@@ -3011,6 +3169,14 @@ public class SigReducer
         private final Constant.Ratio minBarlineHeadGrade = new Constant.Ratio(
                 0.3,
                 "Minimum grade of a void head to accept its stem on a barline");
+
+        private final Constant.Ratio minLostBlackGrade = new Constant.Ratio(
+                0.65,
+                "Minimum grade of a black head to replace a void head on the same ink");
+
+        private final Constant.Ratio minLostBlackGain = new Constant.Ratio(
+                0.15,
+                "Minimum grade difference between a black head and the void head it replaces");
 
         private final Constant.Ratio minHeadDyRatio = new Constant.Ratio(
                 0.8,

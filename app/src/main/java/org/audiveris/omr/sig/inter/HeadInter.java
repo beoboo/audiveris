@@ -266,6 +266,26 @@ public class HeadInter
         return true;
     }
 
+    //----------//
+    // copyFrom //
+    //----------//
+    /**
+     * Take the shape, the location and the grade of another candidate for the same note.
+     * <p>
+     * The relations of this head are not modified.
+     *
+     * @param that the other candidate
+     */
+    public void copyFrom (HeadInter that)
+    {
+        renameShapeAs(that.shape);
+        setGlyph(that.glyph);
+        setBounds(that.getBounds());
+        setPitch(that.pitch);
+        impacts = that.impacts;
+        setGrade(that.getGrade());
+    }
+
     //------------//
     // deriveFrom //
     //------------//
@@ -1153,6 +1173,17 @@ public class HeadInter
         tasks.addAll(getNeededLedgerAdditions(getCenter(), staff));
 
         return tasks;
+    }
+
+    //---------------//
+    // renameShapeAs //
+    //---------------//
+    @Override
+    public boolean renameShapeAs (Shape shape)
+    {
+        template = null; // It depends on the shape
+
+        return super.renameShapeAs(shape);
     }
 
     //---------------//
