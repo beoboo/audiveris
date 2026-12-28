@@ -90,6 +90,18 @@ public class SymbolsStep
     }
 
     //----------//
+    // doEpilog //
+    //----------//
+    @Override
+    protected void doEpilog (Sheet sheet,
+                             Context context)
+        throws StepException
+    {
+        // Confirm the rests by comparison with all rests of the sheet, before any one gets purged
+        new SimilarRests(sheet).process();
+    }
+
+    //----------//
     // doProlog //
     //----------//
     @Override
