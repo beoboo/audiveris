@@ -1092,6 +1092,69 @@ public class KeyInter
     }
 
     //------------------//
+    // isNoteAccidental //
+    //------------------//
+    /**
+     * Report whether the provided isolated alter is the accidental of a note rather than a key
+     * signature of one sign.
+     * <p>
+     * A key signature is printed right after a bar line, or right before one to announce the next
+     * key. Hence, a sign with heads on both sides in its measure is the accidental of a note.
+     * <p>
+     * And the first note after a key signature stands well apart from it, while an accidental is
+     * close to its chord, even when it is not yet linked to its head.
+     *
+     * @param alter         the isolated alter to check
+     * @param minXGapToHead minimum abscissa gap between a key signature and the next head
+     * @return true if so
+     */
+    private static boolean isNoteAccidental (AlterInter alter,
+                                             double minXGapToHead)
+    {
+        final Staff staff = alter.getStaff();
+        final Rectangle box = alter.getBounds();
+        final int x = alter.getCenter().x;
+        int left = Integer.MIN_VALUE;
+        int right = Integer.MAX_VALUE;
+
+        for (BarlineInter bar : staff.getBarlines()) {
+            final int xBar = bar.getCenter().x;
+
+            if (xBar <= x) {
+                left = Math.max(left, xBar);
+            } else {
+                right = Math.min(right, xBar);
+            }
+        }
+
+        boolean before = false;
+        boolean after = false;
+
+        for (Inter head : alter.getSig().inters(HeadInter.class)) {
+            final int xHead = head.getCenter().x;
+
+            if ((head.getStaff() != staff) || (xHead <= left) || (xHead >= right)) {
+                continue;
+            }
+
+            if (xHead < x) {
+                before = true;
+            } else {
+                after = true;
+
+                // An accidental stands on the left side of its chord
+                final Rectangle headBox = head.getBounds();
+
+                if ((headBox.x > x) && (GeoUtil.xGap(box, headBox) < minXGapToHead)) {
+                    return true;
+                }
+            }
+        }
+
+        return before && after;
+    }
+
+    //------------------//
     // lookupCandidates //
     //------------------//
     /**
@@ -1263,6 +1326,11 @@ public class KeyInter
         // In the case of an isolated alter, we check for lack of head nearby,
         // because the isolated alter might just be an accidental
         if (nb == 1) {
+            if (!isManual && isNoteAccidental(firstAlter, minXGapToHead)) {
+                logger.debug("Isolated {} is the accidental of a note", firstAlter);
+                return null;
+            }
+
             final HeadInter head = firstAlter.getAlteredHead();
             if (head != null) {
                 // Check horizontal gap to chord bounds
@@ -1431,7 +1499,7 @@ public class KeyInter
                 "Maximum acceptable difference in pitch");
 
         private final Fraction minXGapToHead = new Fraction(
-                1.5,
+                1.75,
                 "Minimum abscissa gap between sign and a following head");
 
         private final Fraction maxInternalXGap = new Fraction(
