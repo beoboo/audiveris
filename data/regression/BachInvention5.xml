@@ -1940,11 +1940,16 @@
       <backup>
         <duration>16</duration>
       </backup>
-      <forward>
+      <note default-x="98">
+        <rest>
+          <display-step>D</display-step>
+          <display-octave>3</display-octave>
+        </rest>
         <duration>2</duration>
         <voice>5</voice>
+        <type>eighth</type>
         <staff>2</staff>
-      </forward>
+      </note>
       <note default-x="140">
         <pitch>
           <step>C</step>
@@ -3076,11 +3081,16 @@
     </measure>
     <!--=======================================================-->
     <measure number="10" width="327">
-      <forward>
+      <note default-x="12">
+        <rest>
+          <display-step>B</display-step>
+          <display-octave>4</display-octave>
+        </rest>
         <duration>2</duration>
         <voice>1</voice>
+        <type>eighth</type>
         <staff>1</staff>
-      </forward>
+      </note>
       <note default-x="51">
         <pitch>
           <step>C</step>
@@ -4249,11 +4259,16 @@
       <backup>
         <duration>16</duration>
       </backup>
-      <forward>
+      <note default-x="12">
+        <rest>
+          <display-step>D</display-step>
+          <display-octave>3</display-octave>
+        </rest>
         <duration>2</duration>
         <voice>5</voice>
+        <type>eighth</type>
         <staff>2</staff>
-      </forward>
+      </note>
       <note default-x="52">
         <pitch>
           <step>D</step>
