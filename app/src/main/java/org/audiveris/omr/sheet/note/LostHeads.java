@@ -1072,6 +1072,13 @@ public class LostHeads
         //----------//
         // getGlyph //
         //----------//
+        /**
+         * Report the ink found from the head to the provided ordinate.
+         *
+         * @param trace the ink of the stem
+         * @param yTail the provided ordinate
+         * @return the glyph, or null if there is no ink at all, which happens in a short gap
+         */
         private Glyph getGlyph (StemTrace trace,
                                 double yTail)
         {
@@ -1079,6 +1086,10 @@ public class LostHeads
             final Point offset = new Point();
             final RunTable table = new RunTableFactory(Orientation.VERTICAL) //
                     .createTable(pixels.buffer()).trim(offset);
+
+            if (table.getWeight() == 0) {
+                return null;
+            }
 
             return sheet.getGlyphIndex().registerOriginal(
                     new Glyph(pixels.left() + offset.x, pixels.top() + offset.y, table));
@@ -1367,9 +1378,11 @@ public class LostHeads
             final int yEnd = (directed.dir > 0) ? stemBox.y : ((stemBox.y + stemBox.height) - 1);
 
             if (((yEnd - yHead) * directed.dir) > (box.height / 2.0)) {
-                if (stem.getGlyph() != null) {
+                final Glyph gap = getGlyph(trace, yEnd);
+
+                if ((stem.getGlyph() != null) && (gap != null)) {
                     final Glyph glyph = GlyphFactory.buildGlyph(
-                            Arrays.asList(stem.getGlyph(), getGlyph(trace, yEnd)));
+                            Arrays.asList(stem.getGlyph(), gap));
                     stem.setGlyph(sheet.getGlyphIndex().registerOriginal(glyph));
                 }
 

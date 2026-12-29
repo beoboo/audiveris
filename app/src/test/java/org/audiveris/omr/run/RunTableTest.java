@@ -490,6 +490,24 @@ public class RunTableTest
         assertEquals(5, trimmed.getHeight());
     }
 
+    /**
+     * Test of trim method, on a table without any foreground run.
+     */
+    @Test
+    public void testTrim_empty ()
+    {
+        for (Orientation orientation : Orientation.values()) {
+            RunTable instance = new RunTable(orientation, 10, 5);
+            Point offset = new Point(3, 4);
+            RunTable trimmed = instance.trim(offset);
+
+            assertEquals(new Point(0, 0), offset);
+            assertEquals(0, trimmed.getWeight());
+            assertEquals(10, trimmed.getWidth());
+            assertEquals(5, trimmed.getHeight());
+        }
+    }
+
     //--------------------------//
     // createHorizontalInstance //
     //--------------------------//

@@ -1536,12 +1536,20 @@ public class RunTable
     //------//
     /**
      * Trim this run table, to come up with the smallest bounding box.
+     * <p>
+     * A table without any foreground run is returned as it is.
      *
      * @param offset (output) resulting offset WRT initial run table
      * @return the resulting trimmed table
      */
     public RunTable trim (Point offset)
     {
+        if (getWeight() == 0) {
+            offset.x = offset.y = 0;
+
+            return this;
+        }
+
         // Determine smallest bounding box
         int iSeqMin = 0;
         int iSeqMax = getSize();
