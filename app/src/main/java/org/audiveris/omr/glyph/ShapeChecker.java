@@ -228,20 +228,19 @@ public class ShapeChecker
         return true;
     }
 
-    //--------------------//
-    // enclosesBackground //
-    //--------------------//
+    //---------------//
+    // enclosesBelow //
+    //---------------//
     /**
-     * Report whether the glyph surrounds some background pixels, that is background
-     * which cannot be reached from the glyph bounding box border.
+     * Report whether the glyph surrounds some background pixels in its lower half, that is
+     * background which cannot be reached from the glyph bounding box border.
      * Background is explored with 4-connectivity, the dual of the 8-connectivity of glyph pixels.
      *
-     * @param glyph the glyph to check
-     * @return true if the glyph has at least one hole
+     * @param buffer the glyph pixels
+     * @return true if the glyph has at least one hole in its lower half
      */
-    private static boolean enclosesBackground (Glyph glyph)
+    private static boolean enclosesBelow (ByteProcessor buffer)
     {
-        final ByteProcessor buffer = glyph.getBuffer();
         final int width = buffer.getWidth();
         final int height = buffer.getHeight();
         final boolean[] reached = new boolean[width * height];
@@ -285,7 +284,7 @@ public class ShapeChecker
             }
         }
 
-        for (int y = 0; y < height; y++) {
+        for (int y = height / 2; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 if (!reached[(y * width) + x] && (buffer.get(x, y) == BACKGROUND)) {
                     return true;
@@ -727,9 +726,14 @@ public class ShapeChecker
                     return false;
                 }
 
-                // The classifier has almost no 6 samples, so the digit is told by its
-                // topology: a 6 encloses a hole, a 3 does not.
-                eval.shape = enclosesBackground(glyph) ? Shape.TUPLET_SIX : Shape.TUPLET_THREE;
+                // The classifier has almost no 6 samples, so the digit is told by its form.
+                // If this is no digit but a letter, the sign is discarded later, when it is about
+                // to be linked, together with the other false readings of the same word.
+                final Shape digit = tupletDigit(glyph.getBuffer());
+
+                if (digit != null) {
+                    eval.shape = digit;
+                }
 
                 //                // Simply check the tuplet character via OCR, if available
                 //                // Nota: We should avoid multiple OCR calls on the same glyph
@@ -914,6 +918,85 @@ public class ShapeChecker
         return list;
     }
 
+    //-------------//
+    // sideOpening //
+    //-------------//
+    /**
+     * Measure how far one can go into the glyph from one of its sides.
+     *
+     * @param buffer the glyph pixels
+     * @param onLeft true for the left side, false for the right side
+     * @param top    top of the zone to check, as ratio of glyph height
+     * @param bottom bottom of the zone to check, as ratio of glyph height
+     * @return the largest distance from the side to ink, as a ratio of glyph width
+     */
+    private static double sideOpening (ByteProcessor buffer,
+                                       boolean onLeft,
+                                       Constant.Ratio top,
+                                       Constant.Ratio bottom)
+    {
+        final int width = buffer.getWidth();
+        final int height = buffer.getHeight();
+        final int yMin = (int) Math.floor(height * top.getValue());
+        final int yMax = (int) Math.ceil(height * bottom.getValue());
+        int opening = 0;
+
+        for (int y = yMin; y < yMax; y++) {
+            int dx = 0;
+
+            while ((dx < width) && (buffer.get(onLeft ? dx : (width - 1 - dx), y) == BACKGROUND)) {
+                dx++;
+            }
+
+            opening = Math.max(opening, dx);
+        }
+
+        return (double) opening / width;
+    }
+
+    //-------------//
+    // tupletDigit //
+    //-------------//
+    /**
+     * Tell which tuplet digit is drawn by the provided pixels.
+     * <p>
+     * A 3 is widely open on its left side, at mid height, and has no hole in its lower half, even
+     * when the ink has closed its upper bowl. A 6 is closed on this side, and has such a hole.
+     * <p>
+     * A letter, in a word which the OCR did not recognize, may be neither of them. The "d" of a
+     * "Ped." mark is open on its left side, under its hook, but has a hole below. An "e" or a "c"
+     * is closed on its left side, but widely open on its right side, in its lower half.
+     * <p>
+     * A 6 whose ring is broken has no hole, but it is not open like an "e". It cannot be told from
+     * some other letters, and is reported as a 3, by far the most frequent digit.
+     *
+     * @param buffer the glyph pixels
+     * @return TUPLET_THREE, TUPLET_SIX, or null if this is a letter
+     */
+    public static Shape tupletDigit (ByteProcessor buffer)
+    {
+        final double minOpening = constants.minSideOpening.getValue();
+        final boolean isHoled = enclosesBelow(buffer);
+
+        if (sideOpening(
+                buffer,
+                true,
+                constants.leftOpeningTop,
+                constants.leftOpeningBottom) >= minOpening) {
+            return isHoled ? null : Shape.TUPLET_THREE;
+        }
+
+        if (isHoled) {
+            return Shape.TUPLET_SIX;
+        }
+
+        return (sideOpening(
+                buffer,
+                false,
+                constants.rightOpeningTop,
+                constants.rightOpeningBottom) >= minOpening) ? null : Shape.TUPLET_THREE;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //---------//
@@ -1024,6 +1107,26 @@ public class ShapeChecker
                 "PitchPosition",
                 17.0,
                 "Maximum absolute pitch position for a tuplet");
+
+        private final Constant.Ratio leftOpeningTop = new Constant.Ratio(
+                0.35,
+                "Top of the zone where a tuplet 3 is open on its left, as ratio of its height");
+
+        private final Constant.Ratio leftOpeningBottom = new Constant.Ratio(
+                0.7,
+                "Bottom of the zone where a tuplet 3 is open on its left, as ratio of its height");
+
+        private final Constant.Ratio rightOpeningTop = new Constant.Ratio(
+                0.55,
+                "Top of the zone where an 'e' is open on its right, as ratio of its height");
+
+        private final Constant.Ratio rightOpeningBottom = new Constant.Ratio(
+                0.8,
+                "Bottom of the zone where an 'e' is open on its right, as ratio of its height");
+
+        private final Constant.Ratio minSideOpening = new Constant.Ratio(
+                0.45,
+                "Minimum opening on one side of a tuplet 3 or of a letter, as ratio of its width");
 
         private final Constant.Double maxTimePitchPositionMargin = new Constant.Double(
                 "PitchPosition",

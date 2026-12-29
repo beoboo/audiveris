@@ -23,7 +23,9 @@ package org.audiveris.omr.sheet.rhythm;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.glyph.ShapeChecker;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.Picture;
@@ -35,8 +37,11 @@ import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
+import org.audiveris.omr.sig.inter.DynamicsInter;
+import org.audiveris.omr.sig.inter.FermataInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.OrnamentInter;
 import org.audiveris.omr.sig.inter.PedalInter;
 import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TupletInter;
@@ -250,6 +255,23 @@ public class TupletsBuilder
         return hasLine(buffer, box, left) && hasLine(buffer, box, right);
     }
 
+    //----------//
+    // isLetter //
+    //----------//
+    /**
+     * Check whether the sign has the form of a letter, rather than of a 3 or a 6.
+     * It is then likely to belong to a word which the OCR did not recognize.
+     *
+     * @param tuplet the tuplet sign
+     * @return true if so
+     */
+    private boolean isLetter (TupletInter tuplet)
+    {
+        final Glyph glyph = tuplet.getGlyph();
+
+        return (glyph != null) && (ShapeChecker.tupletDigit(glyph.getBuffer()) == null);
+    }
+
     //----------------//
     // isPieceOfPedal //
     //----------------//
@@ -295,6 +317,15 @@ public class TupletsBuilder
         for (TupletInter tuplet : tuplets) {
             if (tuplet.isVip()) {
                 logger.info("VIP linkStackTuplets for {}", tuplet);
+            }
+
+            if (!tuplet.isManual() && isLetter(tuplet)) {
+                logger.debug("{} is a letter", tuplet);
+                removeWordSigns(tuplet);
+                removePieces(tuplet);
+                tuplet.remove();
+
+                continue;
             }
 
             if (!tuplet.isManual() && isPieceOfPedal(tuplet)) {
@@ -382,6 +413,33 @@ public class TupletsBuilder
             if (!inter.isManual() && isPiece(piece, inter.getGrade(), box, tuplet.getGrade())
                     && !box.equals(piece)) {
                 logger.debug("{} is a piece of {}", inter, tuplet);
+                inter.remove();
+            }
+        }
+    }
+
+    //-----------------//
+    // removeWordSigns //
+    //-----------------//
+    /**
+     * Remove the signs read, with a lower grade, on several letters of a word, the provided letter
+     * included.
+     * <p>
+     * They would come out once the letter is removed: "cresc." may look like a "ppp".
+     *
+     * @param letter the letter read as a tuplet sign, about to be removed
+     */
+    private void removeWordSigns (TupletInter letter)
+    {
+        for (Inter inter : letter.getSig().inters(
+                i -> i instanceof DynamicsInter || i instanceof FermataInter
+                        || i instanceof OrnamentInter)) {
+            if (!inter.isManual() && isInWord(
+                    inter.getBounds(),
+                    inter.getGrade(),
+                    letter.getBounds(),
+                    letter.getGrade())) {
+                logger.debug("{} is a part of a word, as {}", inter, letter);
                 inter.remove();
             }
         }
@@ -758,6 +816,30 @@ public class TupletsBuilder
         return isPlainValue(total.divides(count));
     }
 
+    //----------//
+    // isInWord //
+    //----------//
+    /**
+     * Check whether a sign was read on a word, one letter of which is known.
+     * <p>
+     * Such a sign is wider than the letter. Otherwise, both were read on the same ink, and this may
+     * be a true "p".
+     *
+     * @param sign        the sign bounds
+     * @param signGrade   the sign grade
+     * @param letter      the letter bounds
+     * @param letterGrade the letter grade
+     * @return true if the sign holds the letter and more, and has no better grade
+     */
+    static boolean isInWord (Rectangle sign,
+                             double signGrade,
+                             Rectangle letter,
+                             double letterGrade)
+    {
+        return (signGrade <= letterGrade) && sign.contains(letter)
+                && (sign.width >= (constants.minWordWidth.getValue() * letter.width));
+    }
+
     //---------//
     // isPiece //
     //---------//
@@ -1069,6 +1151,10 @@ public class TupletsBuilder
                 "chords",
                 2,
                 "Maximum number of chords embraced per tuplet item");
+
+        private final Constant.Ratio minWordWidth = new Constant.Ratio(
+                1.4,
+                "Minimum width of a sign read on a word, as ratio of the width of one letter");
 
         private final Constant.Ratio maxSignOffset = new Constant.Ratio(
                 0.25,

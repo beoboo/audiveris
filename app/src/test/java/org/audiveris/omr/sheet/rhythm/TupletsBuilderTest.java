@@ -34,7 +34,8 @@ import java.util.List;
 /**
  * Unit tests for the vertical gap that {@link TupletsBuilder} measures between a tuplet sign
  * and its chords: a number with no bracket is accepted only close to them.
- * And for the pieces of a worn sign, which are not to be taken for its neighbors.
+ * And for the pieces of a worn sign, which are not to be taken for its neighbors, and the signs
+ * read on a word.
  */
 public class TupletsBuilderTest
 {
@@ -47,6 +48,31 @@ public class TupletsBuilderTest
             new Rectangle(1917, 2649, 25, 84));
 
     //~ Methods ------------------------------------------------------------------------------------
+
+    /** "cresc." looks like a "ppp", but its "e" is better read, as a tuplet sign. */
+    @Test
+    public void testIsInWord ()
+    {
+        final Rectangle letter = new Rectangle(1963, 2067, 23, 25);
+        final Rectangle sign = new Rectangle(1915, 2067, 79, 25);
+
+        assertTrue(TupletsBuilder.isInWord(sign, 0.39, letter, 0.49));
+        assertFalse("A better sign", TupletsBuilder.isInWord(sign, 0.8, letter, 0.49));
+        assertFalse("Another sign nearby", TupletsBuilder.isInWord(
+                new Rectangle(2010, 2067, 79, 25),
+                0.39,
+                letter,
+                0.49));
+    }
+
+    /** A true "p" is read as a tuplet sign as well, on the same ink. */
+    @Test
+    public void testIsInWord_sameInk ()
+    {
+        final Rectangle box = new Rectangle(664, 2406, 34, 33);
+
+        assertFalse(TupletsBuilder.isInWord(box, 0.53, box, 0.62));
+    }
 
     /** The right part of a worn "3" looks like a quarter rest. */
     @Test
