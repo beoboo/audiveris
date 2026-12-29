@@ -23,6 +23,7 @@ package org.audiveris.omr.sheet.beam;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.SystemInfo;
@@ -387,6 +388,13 @@ public class ResidualBeamBuilder
                 continue;
             }
 
+            final int otherDir = other.computeDirection();
+
+            if ((otherDir != 0) && (VerticalSide.of(otherDir) != suspect.tailSide) //
+                    && (getFirstGoodHead(other, suspect.tailSide) != null)) {
+                continue; // Its tail is at the other end
+            }
+
             final double otherTipY = tipY(other, suspect.tailSide);
 
             if (Math.abs(otherTipY - suspectTipY) > maxYTol) {
@@ -404,6 +412,60 @@ public class ResidualBeamBuilder
         }
 
         return best;
+    }
+
+    //------------------//
+    // getFirstGoodHead //
+    //------------------//
+    /**
+     * Report the good head which is the farthest from the tail of a stem.
+     * <p>
+     * Poor heads do not count, they may well be other pieces of the missing beam.
+     *
+     * @param stem     the stem
+     * @param tailSide the vertical side of the stem tail
+     * @return the center of this head, or null if there is no good head
+     */
+    private Point2D getFirstGoodHead (StemInter stem,
+                                      VerticalSide tailSide)
+    {
+        final double yTip = tipY(stem, tailSide);
+        Point2D first = null;
+
+        for (HeadInter head : stem.getHeads()) {
+            if (head.getGrade() >= constants.headEvictionGradeCeiling.getValue()) {
+                final Point2D center = head.getCenter2D();
+
+                if ((first == null) || (Math.abs(center.getY() - yTip) > Math.abs(
+                        first.getY() - yTip))) {
+                    first = center;
+                }
+            }
+        }
+
+        return first;
+    }
+
+    //----------//
+    // isOnHead //
+    //----------//
+    /**
+     * Tell whether a beam would run across the first head of its own stem, or too close to it.
+     *
+     * @param median   median line of the beam
+     * @param stem     a stem linked to this beam
+     * @param tailSide the vertical side of the stem tail
+     * @return true if so
+     */
+    private boolean isOnHead (Line2D median,
+                              StemInter stem,
+                              VerticalSide tailSide)
+    {
+        final double minDy = scale.toPixelsDouble(constants.minHeadYDistance);
+        final Point2D first = getFirstGoodHead(stem, tailSide);
+
+        return (first != null) //
+                && (Math.abs(LineUtil.yAtX(median, first.getX()) - first.getY()) < minDy);
     }
 
     //------------------//
@@ -550,6 +612,11 @@ public class ResidualBeamBuilder
 
             if (beam.getGrade() < BeamInter.getMinGrade()) {
                 return false; // All-or-nothing: one bad band aborts the whole recovery
+            }
+
+            if (isOnHead(median, leftStem, suspect.tailSide) //
+                    || isOnHead(median, rightStem, suspect.tailSide)) {
+                return false; // This ink is made of heads, accidentals or staff lines
             }
 
             final Link leftLink = BeamStemRelation.checkLink(
@@ -844,6 +911,10 @@ public class ResidualBeamBuilder
                         + " (heads in one column make a chord, never two beamed notes)."
                         + " Confirmed on real scores: flag-induced false pairs had their heads 0.09"
                         + " and 0.17 interline apart, the tightest genuine pair 1.39.");
+
+        private final Scale.Fraction minHeadYDistance = new Scale.Fraction(
+                1.5,
+                "Minimum vertical distance between a recovered beam and the first head of a stem");
 
         private final Scale.Fraction maxStemPairXGap = new Scale.Fraction(
                 4.6,
