@@ -385,6 +385,34 @@ public class SystemManager
         }
     }
 
+    //-------------------//
+    // dispatchToSystems //
+    //-------------------//
+    /**
+     * Compute the areas of systems and staves, and dispatch the sections to relevant systems.
+     */
+    private void dispatchToSystems ()
+    {
+        // Compute systems areas
+        for (SystemInfo system : sheet.getSystems()) {
+            system.updateCoordinates();
+            computeSystemArea(system);
+        }
+
+        // Compute staves areas
+        StaffManager staffManager = sheet.getStaffManager();
+
+        for (SystemInfo system : sheet.getSystems()) {
+            for (Staff staff : system.getStaves()) {
+                staffManager.computeStaffArea(staff); // Force update now that system width is known
+            }
+        }
+
+        // Dispatch sections to relevant systems
+        dispatchHorizontalSections();
+        dispatchVerticalSections();
+    }
+
     //--------------------------//
     // dispatchVerticalSections //
     //--------------------------//
@@ -665,24 +693,7 @@ public class SystemManager
      */
     public void populateSystems ()
     {
-        // Compute systems areas
-        for (SystemInfo system : sheet.getSystems()) {
-            system.updateCoordinates();
-            computeSystemArea(system);
-        }
-
-        // Compute staves areas
-        StaffManager staffManager = sheet.getStaffManager();
-
-        for (SystemInfo system : sheet.getSystems()) {
-            for (Staff staff : system.getStaves()) {
-                staffManager.computeStaffArea(staff); // Force update now that system width is known
-            }
-        }
-
-        // Dispatch sections to relevant systems
-        dispatchHorizontalSections();
-        dispatchVerticalSections();
+        dispatchToSystems();
 
         // Check systems indentation
         checkIndentations();
@@ -736,22 +747,25 @@ public class SystemManager
         return null;
     }
 
-    //---------------//
-    // removeSystems //
-    //---------------//
+    //--------------//
+    // removeTitles //
+    //--------------//
     /**
-     * Remove the provided systems, with their staves, because they hold no music.
+     * Remove the provided systems, with their staves, because they hold a title and no music.
+     * <p>
+     * The first remaining system is the start of a movement, and the only one in the sheet.
+     * An indentation tells nothing more here, it often comes from the worn end of a staff.
      * <p>
      * The remaining systems, the pages and the scores are updated accordingly.
      *
-     * @param unwanted the systems to remove
+     * @param titles the systems to remove, located above all the other ones
      */
-    public void removeSystems (Collection<SystemInfo> unwanted)
+    public void removeTitles (Collection<SystemInfo> titles)
     {
         final SheetStub stub = sheet.getStub();
         final StaffManager staffManager = sheet.getStaffManager();
 
-        for (SystemInfo system : unwanted) {
+        for (SystemInfo system : titles) {
             systems.remove(system);
             system.getStaves().forEach(staff -> staffManager.removeStaff(staff));
         }
@@ -760,10 +774,15 @@ public class SystemManager
             systems.get(i).setId(i + 1);
         }
 
+        dispatchToSystems();
+        systems.forEach(system -> system.setIndented(system.getId() == 1));
+
         stub.clearPageRefs();
         sheet.clearPages();
-        populateSystems();
+        allocatePages();
         stub.getBook().updateScores(stub);
+
+        reportResults();
     }
 
     //---------------//

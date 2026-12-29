@@ -57,6 +57,8 @@ import ij.process.ByteProcessor;
  * Some letters can be taken for a clef or for a time signature.
  * A staff with such a sign is a title staff only if the title is underlined, by a thick line which
  * is longer than most beams.
+ * <p>
+ * A title also tells that a new piece starts on this sheet.
  */
 public class TitleStaves
 {
@@ -115,7 +117,7 @@ public class TitleStaves
             logger.info("Staff#{} holds a title, no music", system.getFirstStaff().getId());
         }
 
-        sheet.getSystemManager().removeSystems(titles);
+        sheet.getSystemManager().removeTitles(titles);
 
         return titles.size();
     }
