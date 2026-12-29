@@ -1775,10 +1775,9 @@ public class SigReducer
     private void excludeOverlap (Inter left,
                                  Inter right)
     {
-        // Special overlap case between a stem and a standard-size note head
-        if ((left instanceof StemInter && right instanceof HeadInter && !right.getShape()
-                .isSmallHead()) || (right instanceof StemInter && left instanceof HeadInter && !left
-                        .getShape().isSmallHead())) {
+        // Special overlap case between a stem and a standard-size note head, or a good chord
+        if ((left instanceof StemInter && canTouchStem(right)) //
+                || (right instanceof StemInter && canTouchStem(left))) {
             return;
         }
 
@@ -2989,6 +2988,26 @@ public class SigReducer
 
     //~ Static Methods -----------------------------------------------------------------------------
 
+    //--------------//
+    // canTouchStem //
+    //--------------//
+    /**
+     * Tell whether an inter can overlap the stem of a neighbor, because its ink touches it.
+     *
+     * @param inter the inter to check
+     * @return true for a standard-size note head, or for a chord made of good heads of this size
+     */
+    private static boolean canTouchStem (Inter inter)
+    {
+        if (inter instanceof HeadChordInter chord) {
+            return chord.getNotes().stream().allMatch(
+                    head -> canTouchStem(head) //
+                            && (head.getGrade() >= constants.minTouchingGrade.getValue()));
+        }
+
+        return (inter instanceof HeadInter) && !inter.getShape().isSmallHead();
+    }
+
     //------------//
     // compatible //
     //------------//
@@ -3250,6 +3269,10 @@ public class SigReducer
         private final Constant.Ratio maxFalseHeadGrade = new Constant.Ratio(
                 0.4,
                 "Maximum grade of a false head found in the ink of a true one");
+
+        private final Constant.Ratio minTouchingGrade = new Constant.Ratio(
+                0.7,
+                "Minimum grade of the heads of a chord to accept that it touches another stem");
 
         private final Constant.Ratio minTrueHeadGap = new Constant.Ratio(
                 0.3,
