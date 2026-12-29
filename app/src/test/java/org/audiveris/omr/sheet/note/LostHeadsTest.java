@@ -24,6 +24,7 @@ package org.audiveris.omr.sheet.note;
 import static org.audiveris.omr.sheet.note.LostHeads.isBeamCrossed;
 import static org.audiveris.omr.sheet.note.LostHeads.isCleanStem;
 import static org.audiveris.omr.sheet.note.LostHeads.isLink;
+import static org.audiveris.omr.sheet.note.LostHeads.isPoorReading;
 import static org.audiveris.omr.sheet.note.LostHeads.isSameInk;
 import static org.audiveris.omr.sheet.note.LostHeads.isStem;
 
@@ -200,6 +201,18 @@ public class LostHeadsTest
         // The next heads in a chord
         assertFalse(isSameInk(HEAD, new Rectangle(100, 220, 24, 20)));
         assertFalse(isSameInk(HEAD, new Rectangle(121, 210, 24, 20)));
+    }
+
+    @Test
+    public void testPoorReading ()
+    {
+        // A good head, one step above a poor one
+        assertTrue(isPoorReading(0.46, 2, 0.74, 1));
+
+        // Same pitch, or not so poor
+        assertFalse(isPoorReading(0.46, 1, 0.74, 1));
+        assertFalse(isPoorReading(0.62, 2, 0.74, 1));
+        assertFalse(isPoorReading(0.80, 2, 0.74, 1));
     }
 
     private void fill (int x,

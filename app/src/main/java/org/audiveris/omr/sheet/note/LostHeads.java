@@ -72,6 +72,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -91,10 +92,11 @@ import java.util.function.Predicate;
  * <li>either links the head to the stem already there,
  * <li>or creates the missing stem.
  * </ul>
- * Nothing is removed or replaced.
+ * Nothing else is removed or replaced, with one exception: when the ink of the head is used by just
+ * one head, a much poorer reading of it at another pitch, the good head takes its place.
  * <p>
- * Finally, once the last beams have been retrieved, a head brought back is dropped if its stem crosses
- * the ink of a beam which is still unknown.
+ * Finally, once the last beams have been retrieved, a head brought back is dropped if its stem
+ * crosses the ink of a beam which is still unknown.
  */
 public class LostHeads
 {
@@ -181,14 +183,15 @@ public class LostHeads
         }
 
         final List<LostHead> losts = new ArrayList<>();
+        final List<LostHead> hiddens = new ArrayList<>();
 
         for (HeadInter head : candidates) {
             if (head.isRemoved() && isPossible(head)) {
-                losts.add(new LostHead(head));
+                (isFree(head) ? losts : hiddens).add(new LostHead(head));
             }
         }
 
-        if (losts.isEmpty()) {
+        if (losts.isEmpty() && hiddens.isEmpty()) {
             return;
         }
 
@@ -219,6 +222,20 @@ public class LostHeads
                 }
             }
         } while (modified);
+
+        // Then the heads whose ink is held by a much poorer one
+        for (LostHead hidden : hiddens) {
+            final HeadInter holder = getPoorHolder(hidden.head);
+
+            if (holder != null) {
+                hidden.holder = holder;
+                hidden.lookAround(bars);
+
+                if (hidden.rescue()) {
+                    rescued.add(hidden.head);
+                }
+            }
+        }
 
         if (!rescued.isEmpty()) {
             restoreLedgers();
@@ -363,6 +380,48 @@ public class LostHeads
         return box.y + (box.height / 2.0);
     }
 
+    //---------------//
+    // getPoorHolder //
+    //---------------//
+    /**
+     * Report the only head which uses the ink of the provided head, if it is a much poorer reading
+     * of this ink, at another pitch.
+     *
+     * @param head the hidden head
+     * @return the poor head, or null
+     */
+    private HeadInter getPoorHolder (HeadInter head)
+    {
+        final Rectangle box = head.getBounds();
+        final List<Inter> holders = sig.inters(HeadInter.class).stream() //
+                .filter(other -> isSameInk(box, other.getBounds())).toList();
+
+        if (holders.size() != 1) {
+            return null;
+        }
+
+        final HeadInter holder = (HeadInter) holders.get(0);
+
+        // A head on the other side of the stem would no longer be one step away
+        for (Relation rel : sig.getRelations(holder, HeadStemRelation.class)) {
+            final HorizontalSide side = ((HeadStemRelation) rel).getHeadSide();
+
+            if (hasHead((StemInter) sig.getEdgeTarget(rel), side.opposite(), other -> true)) {
+                return null;
+            }
+        }
+
+        final boolean oval = (holder.getShape() == Shape.NOTEHEAD_BLACK) //
+                || (holder.getShape() == Shape.NOTEHEAD_VOID);
+
+        return (oval && (holder.getStaff() == head.getStaff()) //
+                && isPoorReading(
+                        holder.getGrade(),
+                        holder.getIntegerPitch(),
+                        head.getGrade(),
+                        head.getIntegerPitch())) ? holder : null;
+    }
+
     //---------//
     // hasHead //
     //---------//
@@ -444,10 +503,6 @@ public class LostHeads
             return false;
         }
 
-        if (!isFree(head)) {
-            return false;
-        }
-
         for (HeadInter falseHead : system.getFalseHeads()) {
             if (isSameInk(box, falseHead.getBounds())) {
                 return false;
@@ -477,6 +532,25 @@ public class LostHeads
     static boolean isBeamCrossed (StemTrace trace)
     {
         return trace.getMaxThick() >= constants.minBeamThick.getValue();
+    }
+
+    //---------------//
+    // isPoorReading //
+    //---------------//
+    /**
+     * Tell whether a head is a much poorer reading, at another pitch, of the ink of a better head.
+     *
+     * @param poorGrade grade of the head which holds the ink
+     * @param poorPitch its pitch
+     * @param grade     grade of the head hidden by it
+     * @param pitch     its pitch
+     */
+    static boolean isPoorReading (double poorGrade,
+                                  int poorPitch,
+                                  double grade,
+                                  int pitch)
+    {
+        return (poorPitch != pitch) && (poorGrade <= (grade - constants.minGradeGap.getValue()));
     }
 
     //-------------//
@@ -592,6 +666,10 @@ public class LostHeads
         private final Constant.Ratio minHeadGrade = new Constant.Ratio(
                 0.7,
                 "Minimum grade of a black head to be rescued");
+
+        private final Constant.Ratio minGradeGap = new Constant.Ratio(
+                0.2,
+                "Minimum grade difference between a head and the poor one which hides it");
 
         private final Constant.Ratio maxWidthOverlap = new Constant.Ratio(
                 0.3,
@@ -730,6 +808,9 @@ public class LostHeads
 
         final double yHead;
 
+        /** The poor head which uses the ink of this head, to be replaced, if any. */
+        HeadInter holder;
+
         /** Ink of the possible stems. */
         final List<StemTrace> traces = new ArrayList<>();
 
@@ -806,9 +887,12 @@ public class LostHeads
 
             final DirectedStem directed = new DirectedStem(stem, trace.dir);
             stems.add(directed);
-            created.put(stem, trace);
             attach(directed);
             stem.refineHeadEnd(trace.dir);
+
+            if (holder == null) {
+                created.put(stem, trace);
+            }
 
             for (Link link : stem.lookupBeamLinks(system, Profiles.STANDARD)) {
                 final AbstractBeamInter beam = (AbstractBeamInter) link.partner;
@@ -822,6 +906,17 @@ public class LostHeads
             stem.refineTailEnd();
 
             return directed;
+        }
+
+        //---------------//
+        // getOtherHeads //
+        //---------------//
+        /**
+         * Report the heads of a stem, except the one to be replaced.
+         */
+        private List<HeadInter> getOtherHeads (StemInter stem)
+        {
+            return stem.getHeads().stream().filter(other -> other != holder).toList();
         }
 
         //----------//
@@ -889,8 +984,13 @@ public class LostHeads
         private boolean isDetached (StemInter stem,
                                     StemTrace trace)
         {
-            final Rectangle next = stem.getHeads().stream().map(HeadInter::getBounds) //
-                    .min(Comparator.comparingInt(b -> Math.abs(b.y - box.y))).get();
+            final Rectangle next = getOtherHeads(stem).stream().map(HeadInter::getBounds) //
+                    .min(Comparator.comparingInt(b -> Math.abs(b.y - box.y))).orElse(null);
+
+            if (next == null) {
+                return false;
+            }
+
             final double y1 = Math.min(yHead, getMiddle(next));
             final double y2 = Math.max(yHead, getMiddle(next));
             final int x = (int) Math.rint(trace.getX());
@@ -953,10 +1053,12 @@ public class LostHeads
         {
             double best = 0;
             Runnable action = null;
+            StemInter target = null; // The stem to be linked, if it exists already
 
             for (DirectedStem directed : stems) {
                 if (isSecond(directed)) {
                     best = 3;
+                    target = directed.stem;
                     action = () -> attach(directed);
 
                     break;
@@ -978,6 +1080,7 @@ public class LostHeads
 
                     if ((grade > best) && isLink(trace) && isCompatible(same, trace)) {
                         best = grade;
+                        target = same.stem;
                         action = () -> {
                             attach(same);
                             extend(same, trace);
@@ -989,6 +1092,7 @@ public class LostHeads
 
                     if (grade > best) {
                         best = grade;
+                        target = null;
                         action = () -> createStem(trace, yBeam);
                     }
                 }
@@ -998,9 +1102,59 @@ public class LostHeads
                 return false;
             }
 
-            action.run();
+            if (holder == null) {
+                action.run();
+            } else if (isLastOnBeam(target)) {
+                return false; // A wrong pitch is better than wrong durations in the whole group
+            } else {
+                replaceHolder(action);
+            }
 
             return true;
+        }
+
+        //--------------//
+        // isLastOnBeam //
+        //--------------//
+        /**
+         * Tell whether the poor head is the only head of a stem with a beam, which would be lost
+         * with it.
+         *
+         * @param target the stem to be linked to this head instead, if it exists already
+         */
+        private boolean isLastOnBeam (StemInter target)
+        {
+            return holder.getStems().stream().anyMatch(
+                    stem -> (stem != target) && getOtherHeads(stem).isEmpty() //
+                            && !stem.getBeams().isEmpty());
+        }
+
+        //---------------//
+        // replaceHolder //
+        //---------------//
+        /**
+         * Bring back this head in place of the poor one.
+         *
+         * @param action the action which brings back this head
+         */
+        private void replaceHolder (Runnable action)
+        {
+            final Set<StemInter> holderStems = holder.getStems();
+            logger.debug("{} replaced by {}", holder, head);
+            holder.remove(false); // Its stem may be needed
+            action.run();
+
+            for (StemInter stem : holderStems) {
+                if (stem.isRemoved()) {
+                    continue;
+                }
+
+                if (stem.getHeads().isEmpty()) {
+                    stem.remove();
+                } else {
+                    stem.refineHeadEnd(getDirectedStem(stem).dir);
+                }
+            }
         }
 
         //--------//
@@ -1070,7 +1224,8 @@ public class LostHeads
             final double y1 = Math.min(yHead, yTail);
             final double y2 = Math.max(yHead, yTail);
 
-            return sig.inters(HeadInter.class).stream().map(Inter::getBounds).anyMatch(
+            return sig.inters(HeadInter.class).stream().filter(other -> other != holder) //
+                    .map(Inter::getBounds).anyMatch(
                     b -> (x >= b.x) && (x <= (b.x + b.width)) //
                             && (getMiddle(b) > y1) && (getMiddle(b) < y2));
         }
@@ -1090,7 +1245,7 @@ public class LostHeads
             return areBlack(stem) && !isOnBeam(stem) && !isDetached(stem, trace) && !hasHead(
                     stem,
                     directed.getHeadSide(),
-                    other -> Math.abs(other.getBounds().y - box.y) < minDy);
+                    other -> (other != holder) && (Math.abs(other.getBounds().y - box.y) < minDy));
         }
 
         //----------//
@@ -1098,7 +1253,8 @@ public class LostHeads
         //----------//
         private boolean areBlack (StemInter stem)
         {
-            return stem.getHeads().stream().allMatch(h -> h.getShape() == Shape.NOTEHEAD_BLACK);
+            return getOtherHeads(stem).stream() //
+                    .allMatch(other -> other.getShape() == Shape.NOTEHEAD_BLACK);
         }
 
         //----------//
@@ -1140,7 +1296,7 @@ public class LostHeads
                     && hasHead(
                             directed.stem,
                             directed.getHeadSide(),
-                            other -> (other.getStaff() == head.getStaff()) //
+                            other -> (other != holder) && (other.getStaff() == head.getStaff()) //
                                     && (Math.abs(other.getIntegerPitch() - pitch) == 1));
         }
     }
