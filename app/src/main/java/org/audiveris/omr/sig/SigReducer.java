@@ -1934,6 +1934,61 @@ public class SigReducer
         }
     }
 
+    //------------------------//
+    // purgeStemsOfFalseHeads //
+    //------------------------//
+    /**
+     * Purge the stems which have only false heads, when they compete with the stem of true heads.
+     * <p>
+     * The same ink may lead to two stems, one linked to the true head, the other one linked to a
+     * very poor head found in the ink of the true head.
+     * The conflicts are solved one after the other: the poor head loses against the true one, but
+     * its stem may win against the other stem. Then none of the two stems has a head any more, so
+     * both are removed, together with the true head and the beams which end on these stems.
+     */
+    private void purgeStemsOfFalseHeads ()
+    {
+        for (Inter inter : sig.inters(Shape.STEM)) {
+            final StemInter stem = (StemInter) inter;
+            final Set<HeadInter> heads = stem.getHeads();
+
+            if (heads.isEmpty()) {
+                continue;
+            }
+
+            for (Relation exc : sig.getExclusions(stem)) {
+                if ((sig.getOppositeInter(stem, exc) instanceof StemInter other) //
+                        && heads.stream().allMatch(head -> hasTrueHead(other, head))) {
+                    if (stem.isVip() || other.isVip()) {
+                        logger.info("VIP deleting {} with false heads, vs {}", stem, other);
+                    }
+
+                    stem.remove();
+
+                    break;
+                }
+            }
+        }
+    }
+
+    //-------------//
+    // hasTrueHead //
+    //-------------//
+    /**
+     * Tell whether a stem has a head which is a much better reading of the ink of a poor head.
+     *
+     * @param stem the stem to check
+     * @param poor the poor head, linked to another stem
+     * @return true if so
+     */
+    private boolean hasTrueHead (StemInter stem,
+                                 HeadInter poor)
+    {
+        return stem.getHeads().stream().anyMatch(
+                head -> isFalseHead(poor.getGrade(), head.getGrade()) //
+                        && (sig.getExclusion(head, poor) != null));
+    }
+
     //----------------------//
     // purgeStemsOnBarlines //
     //----------------------//
@@ -2986,6 +3041,23 @@ public class SigReducer
                         && (yBeam > yMiddle)));
     }
 
+    //-------------//
+    // isFalseHead //
+    //-------------//
+    /**
+     * Tell whether a poor head is just a false reading of the ink of a better head.
+     *
+     * @param poorGrade grade of the poor head
+     * @param grade     grade of the other head, in the same ink
+     * @return true if so
+     */
+    static boolean isFalseHead (double poorGrade,
+                                double grade)
+    {
+        return (poorGrade < constants.maxFalseHeadGrade.getValue()) //
+                && (poorGrade <= (grade - constants.minTrueHeadGap.getValue()));
+    }
+
     //-------------------//
     // wordMatchesSymbol //
     //-------------------//
@@ -3082,6 +3154,7 @@ public class SigReducer
             ///analyzeHeadStems(); // Check there is at most one stem on each side of any head
             rescueWholeNotes(); // Before the weak heads get purged
             purgeStemsOnBarlines(); // Before their false heads support them
+            purgeStemsOfFalseHeads(); // Before they win against the stems of the true heads
             analyzeChords(); // Heads & beams compatibility
         }
     }
@@ -3165,6 +3238,14 @@ public class SigReducer
         private final Scale.Fraction maxStemBarlineDy = new Scale.Fraction(
                 0.2,
                 "Maximum vertical distance between the ends of a barline and of a stem built on it");
+
+        private final Constant.Ratio maxFalseHeadGrade = new Constant.Ratio(
+                0.4,
+                "Maximum grade of a false head found in the ink of a true one");
+
+        private final Constant.Ratio minTrueHeadGap = new Constant.Ratio(
+                0.3,
+                "Minimum grade difference between a true head and a false one in the same ink");
 
         private final Constant.Ratio minBarlineHeadGrade = new Constant.Ratio(
                 0.3,
