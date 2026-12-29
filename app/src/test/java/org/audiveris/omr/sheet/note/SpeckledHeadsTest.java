@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.note;
 
+import static org.audiveris.omr.sheet.note.SpeckledHeads.countSpots;
 import static org.audiveris.omr.sheet.note.SpeckledHeads.isSpeckled;
 import static org.audiveris.omr.sheet.note.SpeckledHeads.usualRatio;
 
@@ -29,7 +30,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
+import java.awt.Point;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Class <code>SpeckledHeadsTest</code> checks when a void head is a black one with specks.
@@ -41,23 +45,60 @@ public class SpeckledHeadsTest
     public void testBeam ()
     {
         // Specks, in a page where the holes are wide open
-        assertTrue(isSpeckled(0.21, 0.96, true));
-        assertTrue(isSpeckled(0.60, 0.96, true));
+        assertTrue(isSpeckled(0.21, 0.96, true, () -> 1));
+        assertTrue(isSpeckled(0.60, 0.96, true, () -> 1));
 
         // Half notes sharing their head with a beamed voice
-        assertFalse(isSpeckled(0.78, 0.96, true));
-        assertFalse(isSpeckled(0.85, 0.96, true));
+        assertFalse(isSpeckled(0.78, 0.96, true, () -> 1));
+        assertFalse(isSpeckled(0.85, 0.96, true, () -> 1));
     }
 
     @Test
     public void testNoBeam ()
     {
-        assertTrue(isSpeckled(0.30, 0.96, false));
+        // Six specks
+        assertTrue(isSpeckled(0.30, 0.96, false, () -> 6));
 
         // Half notes, the last ones with holes drawn as slits
-        assertFalse(isSpeckled(0.36, 0.79, false));
-        assertFalse(isSpeckled(0.49, 0.79, false));
-        assertFalse(isSpeckled(0.26, 0.39, false));
+        assertFalse(isSpeckled(0.36, 0.79, false, () -> 6));
+        assertFalse(isSpeckled(0.49, 0.79, false, () -> 6));
+        assertFalse(isSpeckled(0.26, 0.39, false, () -> 6));
+    }
+
+    @Test
+    public void testThickPen ()
+    {
+        // Half notes with a tiny hole, perhaps cut by a staff line, in a page with larger holes
+        assertFalse(isSpeckled(0.20, 0.77, false, () -> 1));
+        assertFalse(isSpeckled(0.17, 0.70, false, () -> 3));
+        assertFalse(isSpeckled(0.10, 0.66, false, () -> 1));
+
+        // Black heads of the same pages
+        assertTrue(isSpeckled(0.00, 0.72, false, () -> 0));
+        assertTrue(isSpeckled(0.03, 0.72, false, () -> 1));
+    }
+
+    @Test
+    public void testSpots ()
+    {
+        // '#' is white, '|' is a staff line
+        final String[] rows = { "..##....", "||||||||", "..##...#", "#....#..", "....#..." };
+        final Set<Point> whites = new HashSet<>();
+        final Set<Point> lines = new HashSet<>();
+
+        for (int y = 0; y < rows.length; y++) {
+            for (int x = 0; x < rows[y].length(); x++) {
+                if (rows[y].charAt(x) == '#') {
+                    whites.add(new Point(x, y));
+                } else if (rows[y].charAt(x) == '|') {
+                    lines.add(new Point(x, y));
+                }
+            }
+        }
+
+        // Everything which touches the line is one spot, pixels in diagonal are separate ones
+        assertEquals(4, countSpots(whites, lines));
+        assertEquals(0, countSpots(Set.of(), lines));
     }
 
     @Test
