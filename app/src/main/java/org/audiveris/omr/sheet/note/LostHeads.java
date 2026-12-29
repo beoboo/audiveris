@@ -73,7 +73,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Class <code>LostHeads</code> brings back the good black heads which have been removed during the
@@ -94,6 +96,9 @@ import java.util.function.Predicate;
  * </ul>
  * Nothing else is removed or replaced, with one exception: when the ink of the head is used by just
  * one head, a much poorer reading of it at another pitch, the good head takes its place.
+ * <p>
+ * A poorer head can come back too, if its stem is missing at the end of a good beam: every beam ends
+ * on a stem.
  * <p>
  * Finally, once the last beams have been retrieved, a head brought back is dropped if its stem
  * crosses the ink of a beam which is still unknown.
@@ -119,6 +124,9 @@ public class LostHeads
     /** The good black heads before the reduction, best ones first. */
     private final List<HeadInter> candidates = new ArrayList<>();
 
+    /** The poorer black heads before the reduction, best ones first. */
+    private final List<HeadInter> poorCandidates = new ArrayList<>();
+
     /** The ledgers before the reduction. */
     private final List<LedgerInter> ledgers = new ArrayList<>();
 
@@ -132,6 +140,9 @@ public class LostHeads
 
     /** The ledgers brought back. */
     private final List<LedgerInter> restoredLedgers = new ArrayList<>();
+
+    /** The bar lines, their ink is not a stem. */
+    private List<Inter> bars;
 
     private ByteProcessor ink;
 
@@ -152,13 +163,15 @@ public class LostHeads
         for (Inter inter : sig.inters(Shape.NOTEHEAD_BLACK)) {
             if (inter.getGrade() >= constants.minHeadGrade.getValue()) {
                 candidates.add((HeadInter) inter);
+            } else if (inter.getGrade() >= constants.minEndHeadGrade.getValue()) {
+                poorCandidates.add((HeadInter) inter);
             }
         }
 
-        Collections.sort(
-                candidates,
-                Comparator.comparingDouble(Inter::getGrade).reversed() //
-                        .thenComparing(Inter::getId));
+        final Comparator<Inter> bestFirst = Comparator.comparingDouble(Inter::getGrade).reversed() //
+                .thenComparing(Inter::getId);
+        Collections.sort(candidates, bestFirst);
+        Collections.sort(poorCandidates, bestFirst);
 
         for (Staff staff : system.getStaves()) {
             for (Entry<Integer, List<LedgerInter>> entry : staff.getLedgerMap().entrySet()) {
@@ -195,18 +208,10 @@ public class LostHeads
             return;
         }
 
-        ink = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
-
-        for (Inter inter : sig.inters(StemInter.class)) {
-            final StemInter stem = (StemInter) inter;
-            stems.add(new DirectedStem(stem, getDirection(stem)));
-        }
-
-        final List<Inter> bars = sig.inters(
-                inter -> inter instanceof BarlineInter || inter instanceof BarConnectorInter);
+        lookupInk();
 
         for (LostHead lost : losts) {
-            lost.lookAround(bars);
+            lost.lookAround();
         }
 
         // A rescued head may give a stem to the next one, so try them again
@@ -229,7 +234,7 @@ public class LostHeads
 
             if (holder != null) {
                 hidden.holder = holder;
-                hidden.lookAround(bars);
+                hidden.lookAround();
 
                 if (hidden.rescue()) {
                     rescued.add(hidden.head);
@@ -242,6 +247,143 @@ public class LostHeads
             sig.contextualize();
             logger.debug("S#{} lost heads restored: {}", system.getId(), rescued);
         }
+    }
+
+    //--------------//
+    // restoreAtEnd //
+    //--------------//
+    /**
+     * Bring back a lost head, even a poorer one, whose stem is missing at the end of a good beam.
+     * <p>
+     * It stays out if the next note of the beam is lost as well: with a hole in the beam, the
+     * durations would no longer match the other staff.
+     *
+     * @param beam   the beam
+     * @param side   the side where the beam has no stem
+     * @param closed tells whether the beam has now a stem on this side
+     * @return true if a head was brought back
+     */
+    public boolean restoreAtEnd (AbstractBeamInter beam,
+                                 HorizontalSide side,
+                                 BooleanSupplier closed)
+    {
+        if (scale.getStemScale() == null) {
+            return false;
+        }
+
+        final Line2D median = beam.getMedian();
+        final Point2D end = (side == LEFT) ? median.getP1() : median.getP2();
+
+        for (List<HeadInter> heads : List.of(candidates, poorCandidates)) {
+            for (HeadInter head : heads) {
+                if (!head.isRemoved() || !isAtEnd(head.getBounds(), end) || !isPossible(head)
+                        || !isFree(head) || isNextLost(head, beam)) {
+                    continue;
+                }
+
+                lookupInk();
+
+                final LostHead lost = new LostHead(head);
+                lost.lookAround();
+
+                if (!lost.rescueToward(end)) {
+                    continue;
+                }
+
+                if (closed.getAsBoolean()) {
+                    rescued.add(head);
+                    restoreLedgers();
+                    sig.contextualize();
+                    logger.debug("S#{} {} restored at end of {}", system.getId(), head, beam);
+
+                    return true;
+                }
+
+                final Set<StemInter> headStems = head.getStems();
+                head.remove();
+                headStems.stream().filter(stem -> !stem.isRemoved()).forEach(Inter::remove);
+                stems.removeIf(directed -> directed.stem.isRemoved());
+                created.keySet().removeIf(Inter::isRemoved);
+            }
+        }
+
+        return false;
+    }
+
+    //-----------//
+    // lookupInk //
+    //-----------//
+    /**
+     * Prepare the ink of the image, together with the stems and the bar lines already there.
+     */
+    private void lookupInk ()
+    {
+        if (ink != null) {
+            return;
+        }
+
+        ink = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+
+        for (Inter inter : sig.inters(StemInter.class)) {
+            final StemInter stem = (StemInter) inter;
+            stems.add(new DirectedStem(stem, getDirection(stem)));
+        }
+
+        bars = sig.inters(
+                inter -> inter instanceof BarlineInter || inter instanceof BarConnectorInter);
+    }
+
+    //---------//
+    // isAtEnd //
+    //---------//
+    /**
+     * Tell whether the stem of a head can stand at the end of a beam.
+     *
+     * @param box the bounds of the head
+     * @param end the end of the beam
+     */
+    private boolean isAtEnd (Rectangle box,
+                             Point2D end)
+    {
+        final double maxDx = scale.toPixelsDouble(constants.maxEndDx);
+        final double dx = Math.min(
+                Math.abs(end.getX() - box.x),
+                Math.abs(end.getX() - (box.x + box.width)));
+        final double dy = Math.abs(end.getY() - getMiddle(box));
+
+        return (dx <= maxDx) && (dy >= scale.toPixelsDouble(constants.minBeamDy)) //
+                && (dy <= scale.toPixelsDouble(constants.maxBeamDy));
+    }
+
+    //------------//
+    // isNextLost //
+    //------------//
+    /**
+     * Tell whether another head is lost between a head and the closest stem of its beam.
+     *
+     * @param head the head at the end of the beam
+     * @param beam the beam
+     */
+    private boolean isNextLost (HeadInter head,
+                                AbstractBeamInter beam)
+    {
+        final Rectangle box = head.getBounds();
+        final double x = box.getCenterX();
+        final double xStem = beam.getStems().stream().map(stem -> (double) stem.getCenter().x) //
+                .min(Comparator.comparingDouble(sx -> Math.abs(sx - x))).orElse(x);
+
+        return Stream.concat(candidates.stream(), poorCandidates.stream()) //
+                .filter(other -> other.isRemoved() && isFree(other)) //
+                .map(Inter::getBounds).anyMatch(b -> {
+                    final double bx = b.getCenterX();
+                    final double yBeam = LineUtil.yAtX(beam.getMedian(), bx);
+
+                    return (Math.min(Math.abs(bx - x), Math.abs(bx - xStem)) > box.width) //
+                            && (((bx - x) * (bx - xStem)) < 0) //
+                            && (((getMiddle(b) - yBeam) * (getMiddle(box) - yBeam)) > 0) //
+                            && (Math.abs(getMiddle(b) - yBeam) <= scale.toPixelsDouble(
+                                    constants.maxBeamDy));
+                });
     }
 
     //--------------//
@@ -667,6 +809,14 @@ public class LostHeads
                 0.7,
                 "Minimum grade of a black head to be rescued");
 
+        private final Constant.Ratio minEndHeadGrade = new Constant.Ratio(
+                0.4,
+                "Minimum grade of a black head to be rescued at the end of a beam");
+
+        private final Scale.Fraction maxEndDx = new Scale.Fraction(
+                0.5,
+                "Maximum horizontal distance between the side of a head and the end of its beam");
+
         private final Constant.Ratio minGradeGap = new Constant.Ratio(
                 0.2,
                 "Minimum grade difference between a head and the poor one which hides it");
@@ -1013,10 +1163,8 @@ public class LostHeads
         //------------//
         /**
          * Look for ink above and below this head.
-         *
-         * @param bars the bar lines, their ink is not a stem
          */
-        void lookAround (List<Inter> bars)
+        void lookAround ()
         {
             final int interline = scale.getInterline();
             final double maxDx = scale.toPixelsDouble(constants.maxBarDx);
@@ -1111,6 +1259,54 @@ public class LostHeads
             }
 
             return true;
+        }
+
+        //--------------//
+        // isBehindHead //
+        //--------------//
+        /**
+         * Tell whether there is another head between this one and the end of its stem.
+         */
+        private boolean isBehindHead (StemTrace trace,
+                                      double yTail)
+        {
+            final double maxDx = scale.toPixelsDouble(constants.maxStemDx);
+            final double x = trace.getX();
+
+            return sig.inters(HeadInter.class).stream().map(Inter::getBounds).anyMatch(
+                    b -> (x > (b.x - maxDx)) && (x < (b.x + b.width + maxDx)) //
+                            && (((getMiddle(b) - yHead) * (getMiddle(b) - yTail)) < 0));
+        }
+
+        //--------------//
+        // rescueToward //
+        //--------------//
+        /**
+         * Try to bring back this head with a new stem, which goes up to the end of a beam.
+         *
+         * @param end the end of the beam
+         * @return true if successful
+         */
+        boolean rescueToward (Point2D end)
+        {
+            for (StemTrace trace : traces) {
+                if (((end.getY() - yHead) * trace.dir) <= 0) {
+                    continue;
+                }
+
+                final boolean clean = isCleanStem(trace) || isStem(trace);
+                final Double yBeam = clean ? null : getBeam(trace);
+                final double yTail = (yBeam != null) ? yBeam : trace.getTail();
+
+                if ((clean || (yBeam != null)) && getNearStems(trace, yTail).isEmpty() //
+                        && !isBehindHead(trace, yTail)) {
+                    createStem(trace, yBeam);
+
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         //--------------//

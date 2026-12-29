@@ -28,6 +28,7 @@ import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.note.LostHeads;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
@@ -71,8 +72,9 @@ import java.util.Set;
  * too long.
  * <p>
  * So a good beam with several stems is kept open during the reduction. Once the lost heads have been
- * brought back, it is closed by the stem found at its open end. Otherwise, it is extended to the next
- * stem if its ink goes on up to there, or it is cut at its last stem.
+ * brought back, it is closed by the stem found at its open end, perhaps with a poorer head which was
+ * lost right there. Otherwise, it is extended to the next stem if its ink goes on up to there, or it
+ * is cut at its last stem.
  * <p>
  * A good beam with fewer stems is removed by the reduction. But it is brought back if there is
  * finally a stem at each of its ends. So is a fair beam, along another beam.
@@ -125,8 +127,10 @@ public class OpenBeams
     //-------//
     /**
      * Close all the open beams of the system, to be called once all the heads are known.
+     *
+     * @param lostHeads the heads lost during the reduction
      */
-    public void close ()
+    public void close (LostHeads lostHeads)
     {
         restore(); // Before their ink is used to extend other beams
 
@@ -138,7 +142,10 @@ public class OpenBeams
                     continue;
                 }
 
-                if (link(beam, side)) {
+                if (link(beam, side) || lostHeads.restoreAtEnd(
+                        beam,
+                        side,
+                        () -> (beam.getStemOn(portionOf(side)) != null) || link(beam, side))) {
                     continue;
                 }
 

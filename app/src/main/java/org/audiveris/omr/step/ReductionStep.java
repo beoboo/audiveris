@@ -210,7 +210,7 @@ public class ReductionStep
         lostHeads.restore();
 
         // Now that all heads are known
-        openBeams.close();
+        openBeams.close(lostHeads);
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
