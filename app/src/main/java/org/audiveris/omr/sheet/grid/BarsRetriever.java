@@ -1249,6 +1249,9 @@ public class BarsRetriever
      * <p>
      * The first full column does not need to be connected if it stands right after a brace: the ink
      * of its bar is then missing somewhere between two staves, or the bar is leaning.
+     * This does not hold when all staves are required and one of them seems to be partial (such as
+     * an ossia): the first full column is then the start of this staff, not of the system, and the
+     * notes on its left may look like a brace.
      * <p>
      * When there is no first bar group, use only staff lines horizontal limits as the staff limit.
      * <p>
@@ -1284,6 +1287,10 @@ public class BarsRetriever
         BarColumn startColumn = null; // Last full column (within same group as first full)
         boolean firstFull = true; // Is this the first full column?
 
+        // With a staff that starts later, the first full column is within the system
+        final boolean trustBrace = ignorePartials || system.getStaves().stream() //
+                .noneMatch(system::isPartialStaff);
+
         for (int i = 0; i < columns.size(); i++) {
             final BarColumn column = columns.get(i);
 
@@ -1300,7 +1307,7 @@ public class BarsRetriever
 
                 // The ink of the very first bar may be worn between the staves joined by a brace
                 if ((ignorePartials ? column.isConnectedOnFullWidth() : column.isFullyConnected())
-                        || (firstFull && hasBraceBefore(column.getPeaks()))) {
+                        || (firstFull && trustBrace && hasBraceBefore(column.getPeaks()))) {
                     startColumn = column;
                     startGroup.add(column);
                 }
