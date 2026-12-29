@@ -68,6 +68,8 @@ public class HeadersStep
     // doEpilog //
     //----------//
     /**
+     * Remove the staves which hold a title rather than music.
+     * <p>
      * Give a header clef to a staff that got none because its clef read too weakly, when the
      * same staff shows clearly this clef on other systems of the sheet.
      * <p>
@@ -80,6 +82,9 @@ public class HeadersStep
                              Void context)
         throws StepException
     {
+        // Forget the staves which hold only a title
+        new TitleStaves(sheet).process();
+
         // Shapes of the clefs read, per count of staves in system, then per staff rank
         final Map<Integer, Map<Integer, Set<Shape>>> shapes = new HashMap<>();
 

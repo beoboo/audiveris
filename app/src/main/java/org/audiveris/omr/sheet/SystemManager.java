@@ -737,6 +737,36 @@ public class SystemManager
     }
 
     //---------------//
+    // removeSystems //
+    //---------------//
+    /**
+     * Remove the provided systems, with their staves, because they hold no music.
+     * <p>
+     * The remaining systems, the pages and the scores are updated accordingly.
+     *
+     * @param unwanted the systems to remove
+     */
+    public void removeSystems (Collection<SystemInfo> unwanted)
+    {
+        final SheetStub stub = sheet.getStub();
+        final StaffManager staffManager = sheet.getStaffManager();
+
+        for (SystemInfo system : unwanted) {
+            systems.remove(system);
+            system.getStaves().forEach(staff -> staffManager.removeStaff(staff));
+        }
+
+        for (int i = 0; i < systems.size(); i++) {
+            systems.get(i).setId(i + 1);
+        }
+
+        stub.clearPageRefs();
+        sheet.clearPages();
+        populateSystems();
+        stub.getBook().updateScores(stub);
+    }
+
+    //---------------//
     // reportResults //
     //---------------//
     /**
