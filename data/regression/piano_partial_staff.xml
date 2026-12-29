@@ -10,11 +10,11 @@
       <supports type="yes" element="beam"></supports>
       <supports type="yes" element="stem"></supports>
       <software>ProxyMusic 4.0.3</software>
-      <encoding-date>2026-12-27</encoding-date>
+      <encoding-date>2026-12-29</encoding-date>
     </encoding>
-    <source>/var/folders/dt/84xrltws17l2rcc5sbdvm7qw0000gn/T/xml-export-17527789700788163421/piano_partial_staff.png</source>
+    <source>piano_partial_staff.png</source>
     <miscellaneous>
-      <miscellaneous-field name="source-file">/var/folders/dt/84xrltws17l2rcc5sbdvm7qw0000gn/T/xml-export-17527789700788163421/piano_partial_staff.png</miscellaneous-field>
+      <miscellaneous-field name="source-file">piano_partial_staff.png</miscellaneous-field>
       <miscellaneous-field name="source-sheet-1">1 2 3</miscellaneous-field>
     </miscellaneous>
   </identification>
@@ -90,30 +90,33 @@
           <step>F</step>
           <octave>5</octave>
         </pitch>
-        <duration>2</duration>
+        <duration>1</duration>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="-40">down</stem>
+        <beam number="1">begin</beam>
       </note>
       <note default-x="90">
         <pitch>
           <step>E</step>
           <octave>5</octave>
         </pitch>
-        <duration>2</duration>
+        <duration>1</duration>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="-41">down</stem>
+        <beam number="1">continue</beam>
       </note>
       <note default-x="128">
         <pitch>
           <step>D</step>
           <octave>5</octave>
         </pitch>
-        <duration>2</duration>
+        <duration>1</duration>
         <voice>1</voice>
-        <type>quarter</type>
+        <type>eighth</type>
         <stem default-y="-42">down</stem>
+        <beam number="1">end</beam>
       </note>
       <note default-x="165">
         <pitch>

@@ -897,6 +897,23 @@ public abstract class AbstractBeamInter
         return tasks;
     }
 
+    //---------//
+    // moveEnd //
+    //---------//
+    /**
+     * Move one end of the median line of this beam.
+     *
+     * @param side the side to be moved
+     * @param end  the new end on this side
+     */
+    public void moveEnd (HorizontalSide side,
+                         Point2D end)
+    {
+        median = (side == LEFT) ? new Line2D.Double(end, median.getP2())
+                : new Line2D.Double(median.getP1(), end);
+        computeArea();
+    }
+
     //--------//
     // remove //
     //--------//

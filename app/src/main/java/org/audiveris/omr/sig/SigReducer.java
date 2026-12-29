@@ -35,6 +35,7 @@ import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.beam.OpenBeams;
 import org.audiveris.omr.sheet.note.WholeHeadChecker;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
@@ -700,7 +701,10 @@ public class SigReducer
     // checkBeamsHaveBothStems //
     //-------------------------//
     /**
-     * Perform checks on beams.
+     * Remove the beams which lack a stem on their left or right side.
+     * <p>
+     * A good beam which is still linked to several stems is kept for the time being, see
+     * {@link OpenBeams}.
      *
      * @return the count of modifications done
      */
@@ -716,6 +720,10 @@ public class SigReducer
 
             for (BeamPortion portion : new BeamPortion[] { BeamPortion.LEFT, BeamPortion.RIGHT }) {
                 if (beam.getStemOn(portion) == null) {
+                    if (OpenBeams.canStayOpen(beam)) {
+                        continue; // To be closed once all the heads are known
+                    }
+
                     if (beam.isVip()) {
                         logger.info("VIP deleting {} lacking stem on {}", beam, portion);
                     }

@@ -28,6 +28,7 @@ import org.audiveris.omr.glyph.GlyphIndex;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.StaffLine;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.beam.OpenBeams;
 import org.audiveris.omr.sheet.beam.ResidualBeamBuilder;
 import org.audiveris.omr.sheet.note.LostHeads;
 import org.audiveris.omr.sheet.note.SpeckledHeads;
@@ -185,6 +186,8 @@ public class ReductionStep
         final LostHeads lostHeads = new LostHeads(system); // Before the reduction
         context.put(system, lostHeads);
 
+        final OpenBeams openBeams = new OpenBeams(system); // Before the reduction, too
+
         new SigReducer(system, true).reduceFoundations();
 
         if (constants.refineStemHeadEnd.isSet()) {
@@ -205,6 +208,9 @@ public class ReductionStep
 
         // Now that all stems are settled
         lostHeads.restore();
+
+        // Now that all heads are known
+        openBeams.close();
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
