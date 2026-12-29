@@ -29,6 +29,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.StaffLine;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.beam.ResidualBeamBuilder;
+import org.audiveris.omr.sheet.note.LostHeads;
 import org.audiveris.omr.sheet.note.SpeckledHeads;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.SigReducer;
@@ -44,7 +45,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.audiveris.omr.GlobalMessages;
 
@@ -55,7 +58,7 @@ import org.audiveris.omr.GlobalMessages;
  * @author Hervé Bitteur
  */
 public class ReductionStep
-        extends AbstractSystemStep<Void>
+        extends AbstractSystemStep<Map<SystemInfo, LostHeads>>
 {
     //~ Static fields/initializers -----------------------------------------------------------------
 
@@ -81,7 +84,7 @@ public class ReductionStep
     //----------//
     @Override
     protected void doEpilog (Sheet sheet,
-                             Void context)
+                             Map<SystemInfo, LostHeads> lostHeads)
         throws StepException
     {
         // Black heads with some white specks, now that the void heads of the sheet are known
@@ -94,6 +97,11 @@ public class ReductionStep
             // Recover any beam that SpotsBuilder never produced a spot glyph for at all (as
             // opposed to a spot that was found but merged/rejected) -- see ResidualBeamBuilder.
             new ResidualBeamBuilder(system).process();
+
+            // A head brought back is useless if its beam is still unknown
+            if (lostHeads.get(system).dropBeamless()) {
+                new ResidualBeamBuilder(system).process();
+            }
         }
 
         // Measure typical length of stem free portion
@@ -153,13 +161,30 @@ public class ReductionStep
     }
 
     //----------//
+    // doProlog //
+    //----------//
+    /**
+     * {@inheritDoc}
+     *
+     * @return the heads brought back, per system
+     */
+    @Override
+    protected Map<SystemInfo, LostHeads> doProlog (Sheet sheet)
+    {
+        return new ConcurrentHashMap<>();
+    }
+
+    //----------//
     // doSystem //
     //----------//
     @Override
     public void doSystem (SystemInfo system,
-                          Void context)
+                          Map<SystemInfo, LostHeads> context)
         throws StepException
     {
+        final LostHeads lostHeads = new LostHeads(system); // Before the reduction
+        context.put(system, lostHeads);
+
         new SigReducer(system, true).reduceFoundations();
 
         if (constants.refineStemHeadEnd.isSet()) {
@@ -177,6 +202,9 @@ public class ReductionStep
                 stem.refineTailEnd();
             }
         }
+
+        // Now that all stems are settled
+        lostHeads.restore();
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
