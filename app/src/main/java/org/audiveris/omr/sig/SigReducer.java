@@ -35,6 +35,7 @@ import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.beam.FalseHooks;
 import org.audiveris.omr.sheet.beam.OpenBeams;
 import org.audiveris.omr.sheet.note.WholeHeadChecker;
 import org.audiveris.omr.sheet.rhythm.Measure;
@@ -3133,6 +3134,7 @@ public class SigReducer
             deleted.addAll(contextualizeAndPurge());
 
             modifs += checkHooksWithinStems();
+            modifs += new FalseHooks(system).process();
             deleted.addAll(contextualizeAndPurge());
 
             modifs += checkStemEndingHeads();
