@@ -38,6 +38,7 @@ import org.audiveris.omr.math.IntegerFunction;
 import org.audiveris.omr.run.Orientation;
 import org.audiveris.omr.run.RunTable;
 import org.audiveris.omr.run.RunTableFactory;
+import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
@@ -45,13 +46,16 @@ import org.audiveris.omr.sheet.header.StaffHeader;
 import static org.audiveris.omr.sheet.time.TimeBuilder.TimeKind.DEN;
 import static org.audiveris.omr.sheet.time.TimeBuilder.TimeKind.NUM;
 import static org.audiveris.omr.sheet.time.TimeBuilder.TimeKind.WHOLE;
+import org.audiveris.omr.sig.inter.AbstractNumberInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
 import org.audiveris.omr.sig.inter.TimeNumberInter;
+import org.audiveris.omr.sig.inter.TimePairInter;
 import org.audiveris.omr.sig.inter.TimeWholeInter;
 import org.audiveris.omr.sig.relation.BarGroupRelation;
+import org.audiveris.omr.sig.relation.TimeTopBottomRelation;
 import org.audiveris.omr.util.ChartPlotter;
 import org.audiveris.omr.util.VerticalSide;
 import static org.audiveris.omr.util.VerticalSide.BOTTOM;
@@ -70,12 +74,14 @@ import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * A subclass of TimeBuilder specifically meant for extraction from system header.
@@ -99,6 +105,10 @@ public class HeaderTimeBuilder
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(HeaderTimeBuilder.class);
+
+    /** Rare num/den combinations. */
+    private static final List<TimeRational> rareTimes = TimeRational.parseValues(
+            constants.rareTimes.getValue());
 
     //~ Instance fields ----------------------------------------------------------------------------
 
@@ -146,6 +156,24 @@ public class HeaderTimeBuilder
     }
 
     //~ Methods ------------------------------------------------------------------------------------
+
+    //-----------//
+    // addNumber //
+    //-----------//
+    /**
+     * Include a number candidate in sig and in the list of candidates.
+     *
+     * @param number the number to include
+     * @param inters (output) the list of candidates, nums or dens
+     */
+    private void addNumber (Inter number,
+                            List<Inter> inters)
+    {
+        number.setBounds(number.getSymbolBounds(staff.getSpecificInterline()));
+        number.setStaff(staff);
+        sig.addVertex(number);
+        inters.add(number);
+    }
 
     //---------//
     // addPlot //
@@ -242,53 +270,53 @@ public class HeaderTimeBuilder
         return parts;
     }
 
-    //-------------//
-    // buildTwelve //
-    //-------------//
+    //-----------//
+    // buildTeen //
+    //-----------//
     /**
-     * Build number 12 from a digit 2 and a digit 1 right before it.
+     * Build number 12 or 16 from its last digit and a digit 1 right before it.
      * <p>
      * The two digits are often separate glyphs, and their compound may be too wide for the search,
      * or unknown to the classifier.
      *
-     * @param parts   the glyphs found in the upper half
+     * @param parts   the glyphs found in the half of the staff
      * @param bestMap (input/output) the best inter found for each shape
+     * @param digit   shape of the last digit
+     * @param teen    shape of the whole number
      */
-    private void buildTwelve (List<Glyph> parts,
-                              Map<Shape, Inter> bestMap)
+    private void buildTeen (List<Glyph> parts,
+                            Map<Shape, Inter> bestMap,
+                            Shape digit,
+                            Shape teen)
     {
-        final Inter two = bestMap.get(Shape.TIME_TWO);
+        final Inter last = bestMap.get(digit);
 
-        if (two == null) {
+        if (last == null) {
             return;
         }
 
-        final Inter twelve = bestMap.get(Shape.TIME_TWELVE);
+        final Inter known = bestMap.get(teen);
 
-        if ((twelve != null) && (twelve.getGrade() >= two.getGrade())) {
+        if ((known != null) && (known.getGrade() >= last.getGrade())) {
             return;
         }
 
-        final Rectangle twoBox = two.getGlyph().getBounds();
+        final Rectangle lastBox = last.getGlyph().getBounds();
 
         for (Glyph part : parts) {
             final Rectangle box = part.getBounds();
-            final int gap = twoBox.x - (box.x + box.width);
+            final int gap = lastBox.x - (box.x + box.width);
 
-            if ((box.x < twoBox.x) && (gap >= -params.maxOneOverlap) && (gap <= params.maxOneGap)
-                    && TimeDigits.isOne(part.getBuffer(), twoBox.height)) {
+            if ((box.x < lastBox.x) && (gap >= -params.maxOneOverlap) && (gap <= params.maxOneGap)
+                    && TimeDigits.isOne(part.getBuffer(), lastBox.height)) {
                 final Glyph glyph = system.registerGlyph(
-                        GlyphFactory.buildGlyph(Arrays.asList(part, two.getGlyph())),
+                        GlyphFactory.buildGlyph(Arrays.asList(part, last.getGlyph())),
                         null);
-                final Inter inter = TimeNumberInter.create(
-                        glyph,
-                        Shape.TIME_TWELVE,
-                        two.getGrade(),
-                        staff);
+                final Inter inter = TimeNumberInter.create(glyph, teen, last.getGrade(), staff);
 
                 if (inter != null) {
-                    logger.debug("Staff#{} 12 built from {} and {}", staff.getId(), part, two);
-                    bestMap.put(Shape.TIME_TWELVE, inter);
+                    logger.debug("Staff#{} {} built from {} {}", staff.getId(), teen, part, last);
+                    bestMap.put(teen, inter);
                 }
 
                 return;
@@ -309,6 +337,10 @@ public class HeaderTimeBuilder
                 adapter.cleanup();
             }
         }
+
+        // Numbers built for a time value read on another staff
+        nums.forEach(Inter::remove);
+        dens.forEach(Inter::remove);
     }
 
     //---------//
@@ -339,6 +371,150 @@ public class HeaderTimeBuilder
         }
 
         return !system.getSig().getRelations(neighbor, BarGroupRelation.class).isEmpty();
+    }
+
+    //--------------//
+    // completePair //
+    //--------------//
+    /**
+     * Build a time value read on another staff of the system, for which a digit is missing here.
+     * <p>
+     * All the staves of a system have the same time signature. So if there is a digit at the same
+     * place here, it is this one, although the classifier takes it for another one.
+     *
+     * @param value      the time value read on another staff
+     * @param mayReplace true if a digit read here can be replaced by another one
+     * @return the time pair, with a low grade for the number that was missing,
+     *         or null if there is no suitable digit in the upper or in the lower half of the staff
+     */
+    TimePairInter completePair (TimeRational value,
+                                boolean mayReplace)
+    {
+        if (!AbstractTimeInter.isSupported(value)) {
+            return null; // A rare value must be read on every staff
+        }
+
+        if (!hasDigits()) {
+            return null;
+        }
+
+        final TimeNumberInter num = findNumber(NUM, value.num, mayReplace);
+        final TimeNumberInter den = (num != null) ? findNumber(DEN, value.den, mayReplace) : null;
+
+        if (den == null) {
+            if ((num != null) && !sig.hasRelation(num, TimeTopBottomRelation.class)) {
+                num.remove();
+                nums.remove(num);
+            }
+
+            return null;
+        }
+
+        if (sig.getRelation(num, den, TimeTopBottomRelation.class) == null) {
+            sig.addEdge(num, den, new TimeTopBottomRelation());
+        }
+
+        sig.computeContextualGrade(num);
+        sig.computeContextualGrade(den);
+
+        return TimePairInter.createAdded(num, den);
+    }
+
+    //------------------//
+    // filterCandidates //
+    //------------------//
+    /**
+     * {@inheritDoc}
+     * <p>
+     * A staff with digits that make no known time value is kept as well, since the value may be read
+     * on another staff.
+     *
+     * @see #completePair(TimeRational, boolean)
+     */
+    @Override
+    protected boolean filterCandidates ()
+    {
+        return super.filterCandidates() || hasDigits();
+    }
+
+    //------------//
+    // findNumber //
+    //------------//
+    /**
+     * Report the candidate with the provided value.
+     * If there is none, it is built with a low grade from the best glyph of this staff half,
+     * unless this glyph is clearly another digit.
+     *
+     * @param half       which half (top or bottom) is being searched for
+     * @param value      the desired value
+     * @param mayReplace true if the best glyph can be used when it was read as another digit
+     * @return the number, or null if there is no suitable glyph
+     */
+    private TimeNumberInter findNumber (TimeKind half,
+                                        int value,
+                                        boolean mayReplace)
+    {
+        final List<Inter> numbers = (half == NUM) ? nums : dens;
+
+        for (Inter inter : numbers) {
+            if (((TimeNumberInter) inter).getValue() == value) {
+                return (TimeNumberInter) inter;
+            }
+        }
+
+        // Candidates with no partner in the other half have been removed, but their glyph remains
+        final TimeAdapter adapter = adapters.get(half);
+        final Shape shape = AbstractNumberInter.shapeOf(value);
+        Inter source = adapter.bestMap.get(shape);
+        double grade = Grades.timeMinGrade;
+
+        if (source != null) {
+            grade = source.getGrade();
+        } else if (!mayReplace) {
+            return null;
+        } else {
+            source = Collections.max(
+                    adapter.bestMap.values(),
+                    Comparator.comparingDouble(Inter::getGrade));
+
+            if (source.getGrade() >= constants.minSureGrade.getValue()) {
+                return null;
+            }
+        }
+
+        final TimeNumberInter number = TimeNumberInter.create(
+                source.getGlyph(),
+                shape,
+                grade,
+                staff);
+
+        if (number != null) {
+            addNumber(number, numbers);
+        }
+
+        return number;
+    }
+
+    //-------------//
+    // contradicts //
+    //-------------//
+    /**
+     * Report whether a digit clearly read on this staff is not the one of the provided value.
+     *
+     * @param value a time value
+     * @return true if so
+     */
+    boolean contradicts (TimeRational value)
+    {
+        return hasDigits() && (contradicts(NUM, value.num) || contradicts(DEN, value.den));
+    }
+
+    private boolean contradicts (TimeKind half,
+                                 int number)
+    {
+        return adapters.get(half).bestMap.values().stream().anyMatch(
+                inter -> (((TimeNumberInter) inter).getValue() != number)
+                        && (inter.getGrade() >= constants.minContraryGrade.getValue()));
     }
 
     //---------------//
@@ -605,6 +781,33 @@ public class HeaderTimeBuilder
         return null;
     }
 
+    //---------------//
+    // hasCandidates //
+    //---------------//
+    /**
+     * Report whether there is at least one candidate, either whole or made of two numbers.
+     *
+     * @return true if so
+     */
+    boolean hasCandidates ()
+    {
+        return !wholes.isEmpty() || !nums.isEmpty();
+    }
+
+    //-----------//
+    // hasDigits //
+    //-----------//
+    /**
+     * Report whether some digit has been found in each half of the staff.
+     *
+     * @return true if so
+     */
+    private boolean hasDigits ()
+    {
+        return Stream.of(NUM, DEN).map(adapters::get).allMatch(
+                adapter -> (adapter != null) && !adapter.bestMap.isEmpty());
+    }
+
     //------------//
     // isCentered //
     //------------//
@@ -690,6 +893,37 @@ public class HeaderTimeBuilder
                 && ((range.getStart() - range.browseStart) <= params.maxPlainStart);
     }
 
+    //-------------//
+    // isSupported //
+    //-------------//
+    /**
+     * {@inheritDoc}
+     * <p>
+     * In a header, rare values are supported as well, provided that their digits are well read and
+     * that the line begins with a clef or a key signature.
+     * And a digit 2 (or 3, which looks like it) is not a number of its own if there is something
+     * before it, it is the end of number 12.
+     */
+    @Override
+    protected boolean isSupported (TimeRational value,
+                                   TimeNumberInter top,
+                                   TimeNumberInter bottom)
+    {
+        if (((value.num == 2) || (value.num == 3))
+                && ((top.getGlyph().getLeft() - range.getStart()) > params.maxTwoShift)) {
+            return false;
+        }
+
+        if (super.isSupported(value, top, bottom)) {
+            return true;
+        }
+
+        // Number 16 can hardly be something else
+        return rareTimes.contains(value) && !isPlainStart() && ((value.den == 16) || (Math.min(
+                top.getGrade(),
+                bottom.getGrade()) >= constants.minRareGrade.getValue()));
+    }
+
     //---------//
     // pitchOf //
     //---------//
@@ -743,7 +977,9 @@ public class HeaderTimeBuilder
                 adapter.trials);
 
         if (half == NUM) {
-            buildTwelve(parts, adapter.bestMap);
+            buildTeen(parts, adapter.bestMap, Shape.TIME_TWO, Shape.TIME_TWELVE);
+        } else {
+            buildTeen(parts, adapter.bestMap, Shape.TIME_SIX, Shape.TIME_SIXTEEN);
         }
 
         // A quarter rest may look like two digits, but it is narrower
@@ -752,14 +988,16 @@ public class HeaderTimeBuilder
         if (!adapter.bestMap.isEmpty()) {
             for (Map.Entry<Shape, Inter> entry : adapter.bestMap.entrySet()) {
                 Inter inter = entry.getValue();
-                Rectangle timeBox = inter.getSymbolBounds(staff.getSpecificInterline());
-                inter.setBounds(timeBox);
-                inter.setStaff(staff);
-                sig.addVertex(inter);
-                inters.add(inter);
+                addNumber(inter, inters);
 
                 int gid = inter.getGlyph().getId();
-                logger.debug("Staff#{} {} {} g#{} {}", staff.getId(), half, inter, gid, timeBox);
+                logger.debug(
+                        "Staff#{} {} {} g#{} {}",
+                        staff.getId(),
+                        half,
+                        inter,
+                        gid,
+                        inter.getBounds());
             }
         }
     }
@@ -951,6 +1189,22 @@ public class HeaderTimeBuilder
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.String rareTimes = new Constant.String(
+                "4/2, 2/8, 4/8, 5/8, 3/16, 6/16, 9/16, 12/16",
+                "Rare time sigs, supported in system header");
+
+        private final Constant.Ratio minRareGrade = new Constant.Ratio(
+                0.35,
+                "Minimum grade of both digits in a rare time sig");
+
+        private final Constant.Ratio minSureGrade = new Constant.Ratio(
+                0.5,
+                "Minimum grade of a digit not to be replaced by the one read on another staff");
+
+        private final Constant.Ratio minContraryGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade of a digit to contradict the time sig found on all staves");
+
         private final Constant.Double maxCenterPitch = new Constant.Double(
                 "pitch",
                 0.5,

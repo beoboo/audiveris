@@ -214,6 +214,8 @@ public abstract class AbstractNumberInter
             case 7 -> Shape.TIME_SEVEN;
             case 8 -> Shape.TIME_EIGHT;
             case 9 -> Shape.TIME_NINE;
+            case 12 -> Shape.TIME_TWELVE;
+            case 16 -> Shape.TIME_SIXTEEN;
 
             default -> throw new IllegalArgumentException("No shape defined for value: " + val);
         };

@@ -25,19 +25,24 @@ import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
+import org.audiveris.omr.score.TimeRational;
 import org.audiveris.omr.score.TimeValue;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.Inter;
+import org.audiveris.omr.sig.inter.TimePairInter;
 import org.audiveris.omr.util.ChartPlotter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 /**
  * A subclass of {@link TimeColumn}, specifically meant for managing times in a system
@@ -124,6 +129,66 @@ public class HeaderTimeColumn
     }
 
     //-----------------//
+    // completeVectors //
+    //-----------------//
+    /**
+     * When a time pair is well read on one staff of the system, but not on all of them, try to
+     * build it on the other ones.
+     * <p>
+     * If another value is already found on all staves, it is likely to be the right one, even with
+     * poor grades. So no digit is replaced then, unless a clear digit contradicts this value.
+     *
+     * @param vectors (input/output) the vectors of candidates found
+     */
+    private void completeVectors (Map<TimeValue, AbstractTimeInter[]> vectors)
+    {
+        final List<Staff> staves = system.getStaves();
+        final TimeRational common = vectors.entrySet().stream().filter(
+                e -> isComplete(e.getValue())).max(
+                        Comparator.comparingDouble(e -> getMeanGrade(e.getValue()))).map(
+                                e -> e.getKey().timeRational).orElse(null);
+        final boolean mayReplace = (common == null) || builders.values().stream().anyMatch(
+                b -> ((HeaderTimeBuilder) b).contradicts(common));
+
+        VectorLoop:
+        for (Map.Entry<TimeValue, AbstractTimeInter[]> entry : vectors.entrySet()) {
+            final AbstractTimeInter[] vector = entry.getValue();
+
+            if (Arrays.stream(vector).noneMatch(
+                    t -> (t instanceof TimePairInter pair) && isWellRead(pair))) {
+                continue;
+            }
+
+            for (int i = 0; i < vector.length; i++) {
+                if ((vector[i] == null) && !staves.get(i).isTablature()) {
+                    vector[i] = ((HeaderTimeBuilder) builders.get(staves.get(i))).completePair(
+                            entry.getKey().timeRational,
+                            mayReplace);
+
+                    if (vector[i] == null) {
+                        continue VectorLoop;
+                    }
+                }
+            }
+        }
+    }
+
+    //--------------//
+    // getMeanGrade //
+    //--------------//
+    /**
+     * Report the mean grade of the time signatures in the provided vector.
+     *
+     * @param vector the vector of candidates for a time value
+     * @return the mean grade
+     */
+    private static double getMeanGrade (AbstractTimeInter[] vector)
+    {
+        return Arrays.stream(vector).filter(Objects::nonNull).mapToDouble(
+                AbstractTimeInter::getGrade).average().orElse(0);
+    }
+
+    //-----------------//
     // getValueVectors //
     //-----------------//
     /**
@@ -137,14 +202,22 @@ public class HeaderTimeColumn
     protected Map<TimeValue, AbstractTimeInter[]> getValueVectors ()
     {
         final Map<TimeValue, AbstractTimeInter[]> vectors = super.getValueVectors();
+        final boolean lacking = builders.values().stream().anyMatch(
+                b -> !((HeaderTimeBuilder) b).hasCandidates());
+        completeVectors(vectors);
+
+        if (lacking && vectors.values().stream().noneMatch(this::isComplete)) {
+            cleanup();
+            vectors.clear();
+
+            return vectors;
+        }
 
         if (builders.values().stream().allMatch(b -> ((HeaderTimeBuilder) b).isPlainStart())) {
             final boolean atStart = builders.values().stream().anyMatch(
                     b -> ((HeaderTimeBuilder) b).isRightAtStart());
             vectors.values().removeIf(
-                    v -> !atStart || (Arrays.stream(v).filter(Objects::nonNull).mapToDouble(
-                            AbstractTimeInter::getGrade).average().orElse(0) < constants.minPlainGrade
-                                    .getValue()));
+                    v -> !atStart || (getMeanGrade(v) < constants.minPlainGrade.getValue()));
 
             if (vectors.isEmpty()) {
                 logger.debug("System#{} no reliable time sig on plain line", system.getId());
@@ -153,6 +226,40 @@ public class HeaderTimeColumn
         }
 
         return vectors;
+    }
+
+    //------------//
+    // isComplete //
+    //------------//
+    /**
+     * Report whether the provided vector has a time signature for each standard staff.
+     *
+     * @param vector the vector of candidates for a time value
+     * @return true if so
+     */
+    private boolean isComplete (AbstractTimeInter[] vector)
+    {
+        final List<Staff> staves = system.getStaves();
+
+        return IntStream.range(0, vector.length).allMatch(
+                i -> (vector[i] != null) || staves.get(i).isTablature());
+    }
+
+    //------------//
+    // isWellRead //
+    //------------//
+    /**
+     * Report whether the provided pair is good enough to look for the same one on the other staves.
+     *
+     * @param pair the time pair read on a staff
+     * @return true if so
+     */
+    private static boolean isWellRead (TimePairInter pair)
+    {
+        // The digits support each other, hence the pair may look good in spite of a poor digit
+        return (pair.getGrade() >= constants.minSourceGrade.getValue())
+                && pair.getMembers().stream().allMatch(
+                        digit -> digit.getGrade() >= constants.minSourceDigitGrade.getValue());
     }
 
     //------------//
@@ -273,6 +380,14 @@ public class HeaderTimeColumn
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Ratio minSourceGrade = new Constant.Ratio(
+                0.6,
+                "Minimum grade of a time pair to look for the same one on the other staves");
+
+        private final Constant.Ratio minSourceDigitGrade = new Constant.Ratio(
+                0.25,
+                "Minimum grade of each digit of such a time pair");
+
         private final Constant.Ratio minPlainGrade = new Constant.Ratio(
                 0.25,
                 "Minimum grade of a time signature on a line with no clef and no key");

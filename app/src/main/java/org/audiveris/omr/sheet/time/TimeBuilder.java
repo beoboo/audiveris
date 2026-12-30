@@ -251,7 +251,7 @@ public abstract class TimeBuilder
                     // Restrict num/den pairs to supported combinations
                     TimeRational nd = new TimeRational(top.getValue(), bottom.getValue());
 
-                    if (AbstractTimeInter.isSupported(nd)) {
+                    if (isSupported(nd, top, bottom)) {
                         // Halves support each other
                         sig.addEdge(top, bottom, new TimeTopBottomRelation());
                     } else {
@@ -326,6 +326,24 @@ public abstract class TimeBuilder
     protected boolean canVeto (Inter neighbor)
     {
         return true;
+    }
+
+    //-------------//
+    // isSupported //
+    //-------------//
+    /**
+     * Report whether the provided time value can be built.
+     *
+     * @param value  the time value, made of a top and a bottom number
+     * @param top    the top number
+     * @param bottom the bottom number
+     * @return true if so
+     */
+    protected boolean isSupported (TimeRational value,
+                                   TimeNumberInter top,
+                                   TimeNumberInter bottom)
+    {
+        return AbstractTimeInter.isSupported(value);
     }
 
     //-----------------//
@@ -428,12 +446,16 @@ public abstract class TimeBuilder
                 "Maximum abscissa shift between top & bottom halves of a time signature");
 
         private final Scale.Fraction maxOneGap = new Scale.Fraction(
-                0.5,
-                "Maximum abscissa gap between digits 1 and 2 of number 12");
+                0.75,
+                "Maximum abscissa gap between both digits of numbers 12 and 16");
 
         private final Scale.Fraction maxOneOverlap = new Scale.Fraction(
                 0.25,
-                "Maximum abscissa overlap between digits 1 and 2 of number 12");
+                "Maximum abscissa overlap between both digits of numbers 12 and 16");
+
+        private final Scale.Fraction maxTwoShift = new Scale.Fraction(
+                0.35,
+                "Maximum space between the start of a time signature and its top digit 2 or 3");
 
         private final Scale.AreaFraction minPartWeight = new Scale.AreaFraction(
                 0.01,
@@ -515,6 +537,8 @@ public abstract class TimeBuilder
 
         final int maxOneOverlap;
 
+        final int maxTwoShift;
+
         final int minPartWeight;
 
         final double maxPartGap;
@@ -560,6 +584,7 @@ public abstract class TimeBuilder
                 maxHalvesDx = specific.toPixels(constants.maxHalvesDx);
                 maxOneGap = specific.toPixels(constants.maxOneGap);
                 maxOneOverlap = specific.toPixels(constants.maxOneOverlap);
+                maxTwoShift = specific.toPixels(constants.maxTwoShift);
                 minPartWeight = specific.toPixels(constants.minPartWeight);
                 maxPartGap = specific.toPixels(constants.maxPartGap);
                 minWholeTimeWeight = specific.toPixels(constants.minWholeTimeWeight);
