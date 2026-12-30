@@ -40,6 +40,7 @@ import org.audiveris.omr.sheet.beam.OpenBeams;
 import org.audiveris.omr.sheet.note.WholeHeadChecker;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sheet.stem.BeamLinker;
+import org.audiveris.omr.sheet.symbol.FalseMarks;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractFlagInter;
@@ -47,6 +48,7 @@ import org.audiveris.omr.sig.inter.AbstractNoteInter;
 import org.audiveris.omr.sig.inter.AbstractPitchedInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.AlterInter;
+import org.audiveris.omr.sig.inter.ArticulationInter;
 import org.audiveris.omr.sig.inter.AugmentationDotInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
@@ -110,6 +112,7 @@ import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -498,6 +501,7 @@ public class SigReducer
      * Perform checks on chord articulations.
      * <p>
      * A chord cannot have several identical articulations.
+     * We keep the one with the best grade, unless it is just a piece of something else.
      *
      * @return the count of modifications done
      */
@@ -506,6 +510,7 @@ public class SigReducer
         logger.debug("S#{} checkArticulations", system.getId());
 
         int modifs = 0;
+        final FalseMarks falseMarks = new FalseMarks(system.getSheet());
         final List<Inter> systemHeadChords = sig.inters(HeadChordInter.class);
 
         for (Inter inter : systemHeadChords) {
@@ -532,6 +537,10 @@ public class SigReducer
                     final List<Inter> list = entry.getValue();
                     if (list.size() > 1) {
                         Collections.sort(list, Inters.byReverseGrade);
+                        // Stable sort: false marks go last
+                        list.sort(
+                                Comparator.comparing(
+                                        artic -> falseMarks.isFalse((ArticulationInter) artic)));
 
                         for (Inter artic : list.subList(1, list.size())) {
                             if (artic.isVip()) {

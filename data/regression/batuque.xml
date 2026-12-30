@@ -228,11 +228,6 @@
         <stem default-y="-52">down</stem>
         <staff>2</staff>
         <beam number="1">begin</beam>
-        <notations>
-          <articulations>
-            <staccato placement="below" default-y="-85"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="148">
         <pitch>
@@ -515,11 +510,6 @@
         <type>quarter</type>
         <stem default-y="-51">down</stem>
         <staff>2</staff>
-        <notations>
-          <articulations>
-            <staccato placement="below" default-y="-86"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="117">
         <pitch>
@@ -2140,11 +2130,6 @@
         <type>half</type>
         <stem default-y="-44">down</stem>
         <staff>1</staff>
-        <notations>
-          <articulations>
-            <staccato placement="above" default-y="18"></staccato>
-          </articulations>
-        </notations>
       </note>
       <backup>
         <duration>8</duration>

@@ -321,9 +321,7 @@ public class TupletsBuilder
 
             if (!tuplet.isManual() && isLetter(tuplet)) {
                 logger.debug("{} is a letter", tuplet);
-                removeWordSigns(tuplet);
-                removePieces(tuplet);
-                tuplet.remove();
+                removeLetter(tuplet);
 
                 continue;
             }
@@ -393,6 +391,22 @@ public class TupletsBuilder
     }
 
     //--------------//
+    // removeLetter //
+    //--------------//
+    /**
+     * Remove a tuplet sign which is in fact a letter of a word, together with the other signs taken
+     * from the same letters.
+     *
+     * @param letter the false tuplet sign
+     */
+    public static void removeLetter (TupletInter letter)
+    {
+        removeWordSigns(letter);
+        removePieces(letter);
+        letter.remove();
+    }
+
+    //--------------//
     // removePieces //
     //--------------//
     /**
@@ -403,7 +417,7 @@ public class TupletsBuilder
      *
      * @param tuplet the tuplet sign, about to be removed
      */
-    private void removePieces (TupletInter tuplet)
+    private static void removePieces (TupletInter tuplet)
     {
         final Rectangle box = tuplet.getBounds();
 
@@ -429,7 +443,7 @@ public class TupletsBuilder
      *
      * @param letter the letter read as a tuplet sign, about to be removed
      */
-    private void removeWordSigns (TupletInter letter)
+    private static void removeWordSigns (TupletInter letter)
     {
         for (Inter inter : letter.getSig().inters(
                 i -> i instanceof DynamicsInter || i instanceof FermataInter

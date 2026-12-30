@@ -639,11 +639,6 @@
         <type>half</type>
         <stem default-y="-9">up</stem>
         <notehead>x</notehead>
-        <notations>
-          <articulations>
-            <staccato placement="below" default-y="-52"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="66">
         <unpitched>

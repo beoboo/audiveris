@@ -127,12 +127,6 @@
         <type>eighth</type>
         <stem default-y="15">up</stem>
         <beam number="1">begin</beam>
-        <notations>
-          <articulations>
-            <staccatissimo placement="above" default-y="25"></staccatissimo>
-            <staccato placement="above" default-y="34"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="209">
         <pitch>
@@ -1011,12 +1005,6 @@
         <type>eighth</type>
         <stem default-y="25">up</stem>
         <beam number="1">continue</beam>
-        <notations>
-          <articulations>
-            <staccatissimo placement="above" default-y="35"></staccatissimo>
-            <staccato placement="above" default-y="44"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="107">
         <pitch>

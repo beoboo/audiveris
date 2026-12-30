@@ -75,10 +75,6 @@
         </clef>
         <staff-details print-object="yes"></staff-details>
       </attributes>
-      <barline location="left">
-        <bar-style>none</bar-style>
-        <ending number="1" type="start" default-y="145"></ending>
-      </barline>
       <note default-x="79">
         <pitch>
           <step>C</step>
@@ -119,17 +115,9 @@
         <type>quarter</type>
         <stem default-y="1">up</stem>
       </note>
-      <barline location="right">
-        <bar-style>regular</bar-style>
-        <ending number="1" type="stop" end-length="25" default-y="189"></ending>
-      </barline>
     </measure>
     <!--=======================================================-->
     <measure number="2" width="219">
-      <barline location="left">
-        <bar-style>regular</bar-style>
-        <ending number="2" type="start" end-length="25" default-y="189"></ending>
-      </barline>
       <note default-x="14">
         <pitch>
           <step>G</step>
@@ -226,10 +214,6 @@
         <type>half</type>
         <stem default-y="5">up</stem>
       </note>
-      <barline location="right">
-        <bar-style>regular</bar-style>
-        <ending number="1" type="discontinue" default-y="145"></ending>
-      </barline>
     </measure>
     <!--=======================================================-->
     <measure number="5" width="336">

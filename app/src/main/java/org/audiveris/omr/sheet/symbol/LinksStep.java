@@ -117,6 +117,10 @@ public class LinksStep
             page.numberMeasures();
         }
 
+        // Discard the marks, dots and dynamics which are pieces of digits, words, staff lines...,
+        // before the usual size of the dots is measured
+        new FalseMarks(sheet).process();
+
         // Discard the specks taken for augmentation dots, by comparison with all dots of the sheet,
         // now that the weak dots are gone
         new SpeckDots(sheet).process();

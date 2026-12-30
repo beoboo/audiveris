@@ -559,11 +559,6 @@
         <stem default-y="-66">down</stem>
         <staff>1</staff>
         <beam number="1">continue</beam>
-        <notations>
-          <articulations>
-            <staccato placement="below" default-y="-75"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="260">
         <pitch>
@@ -1085,11 +1080,6 @@
         <stem default-y="-71">down</stem>
         <staff>1</staff>
         <beam number="1">continue</beam>
-        <notations>
-          <articulations>
-            <staccato placement="below" default-y="-80"></staccato>
-          </articulations>
-        </notations>
       </note>
       <note default-x="264">
         <pitch>
