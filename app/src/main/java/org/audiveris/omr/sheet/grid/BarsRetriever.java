@@ -42,6 +42,7 @@ import org.audiveris.omr.math.PointUtil;
 import static org.audiveris.omr.run.Orientation.HORIZONTAL;
 import static org.audiveris.omr.run.Orientation.VERTICAL;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
@@ -94,6 +95,8 @@ import org.jgrapht.alg.connectivity.ConnectivityInspector;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -1900,6 +1903,9 @@ public class BarsRetriever
      * <p>
      * No brace is drawn within a staff, so such a column is the start of its system, even if
      * staff lines are found on the left of the brace.
+     * <p>
+     * The digits of a time signature, a clef or some notes may look like brace portions, but there
+     * is no continuous ink between those of a staff and those of the next one.
      *
      * @param columnPeaks the peaks of a full column, one per staff, from top to bottom
      * @return true if so
@@ -1907,6 +1913,7 @@ public class BarsRetriever
     private boolean hasBraceBefore (StaffPeak[] columnPeaks)
     {
         StaffPeak above = null; // Brace portion found on the staff above
+        StaffPeak abovePeak = null; // Bar peak on the staff above
 
         for (StaffPeak peak : columnPeaks) {
             if (peak == null) {
@@ -1921,14 +1928,39 @@ public class BarsRetriever
 
             if ((above != null) && (portion != null) //
                     && (above.isBraceEnd(TOP) || above.isSet(BRACE_MIDDLE)) //
-                    && (portion.isSet(BRACE_MIDDLE) || portion.isBraceEnd(BOTTOM))) {
+                    && (portion.isSet(BRACE_MIDDLE) || portion.isBraceEnd(BOTTOM))
+                    && hasBraceInkBetween(abovePeak, peak)) {
                 return true;
             }
 
             above = portion;
+            abovePeak = peak;
         }
 
         return false;
+    }
+
+    //--------------------//
+    // hasBraceInkBetween //
+    //--------------------//
+    /**
+     * Check whether the ink of a brace is found between two staves, on the left of a bar.
+     *
+     * @param top    the bar peak on the upper staff
+     * @param bottom the bar peak on the lower staff
+     * @return true if so
+     */
+    private boolean hasBraceInkBetween (StaffPeak top,
+                                        StaffPeak bottom)
+    {
+        final double ratio = getInkRatio(
+                sheet.getPicture().getSource(Picture.SourceKey.BINARY),
+                new Point(top.getStart() - 1 - params.braceBarNeutralGap, top.getBottom()),
+                new Point(bottom.getStart() - 1 - params.braceBarNeutralGap, bottom.getTop()),
+                params.maxBracePeakWidth + params.maxBraceBarGap);
+        logger.debug("Brace ink ratio between {} and {}: {}", top, bottom, ratio);
+
+        return ratio >= constants.minBraceInkRatio.getValue();
     }
 
     //-------------//
@@ -2917,6 +2949,44 @@ public class BarsRetriever
         }
     }
 
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //-------------//
+    // getInkRatio //
+    //-------------//
+    /**
+     * Report the ratio of rows that contain some ink on the left side of a (rather vertical) line.
+     *
+     * @param buffer the image, where ink is black
+     * @param top    the top of the line, excluded
+     * @param bottom the bottom of the line, excluded
+     * @param width  how far to look on the left side of the line
+     * @return the ratio of rows with ink, zero if there is no row
+     */
+    static double getInkRatio (ByteProcessor buffer,
+                               Point top,
+                               Point bottom,
+                               int width)
+    {
+        final int rows = bottom.y - top.y - 1;
+        int inked = 0;
+
+        for (int y = top.y + 1; y < bottom.y; y++) {
+            final int right = top.x + (((bottom.x - top.x) * (y - top.y)) / (bottom.y - top.y));
+
+            for (int x = Math.min(right, buffer.getWidth() - 1); x > Math.max(-1, right - width);
+                    x--) {
+                if (buffer.get(x, y) == 0) {
+                    inked++;
+
+                    break;
+                }
+            }
+        }
+
+        return (rows > 0) ? ((double) inked / rows) : 0;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -3025,6 +3095,10 @@ public class BarsRetriever
         private final Scale.Fraction maxBraceCurvature = new Scale.Fraction(
                 25,
                 "Maximum mean curvature radius for a brace");
+
+        private final Constant.Ratio minBraceInkRatio = new Constant.Ratio(
+                0.9,
+                "Minimum ratio of rows with brace ink between two staves");
 
         private final Constant.Boolean forceSinglePart = new Constant.Boolean(
                 false,
