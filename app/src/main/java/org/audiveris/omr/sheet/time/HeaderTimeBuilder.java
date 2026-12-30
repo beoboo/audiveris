@@ -124,6 +124,9 @@ public class HeaderTimeBuilder
     /** 3 adapters for glyph building, one for each kind: whole, num & den. */
     final Map<TimeKind, TimeAdapter> adapters = new EnumMap<>(TimeKind.class);
 
+    /** True to look for a time signature printed far from what precedes it. */
+    private boolean far;
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -540,6 +543,12 @@ public class HeaderTimeBuilder
     @Override
     protected void findCandidates ()
     {
+        if (far) {
+            findFarCandidates();
+
+            return;
+        }
+
         searchCandidates();
 
         // A wide signature (such as 12/8) may extend beyond the region of interest
@@ -564,6 +573,41 @@ public class HeaderTimeBuilder
             } else {
                 setRoi(params.roiWidth);
                 browseProjection();
+            }
+        }
+    }
+
+    //-------------------//
+    // findFarCandidates //
+    //-------------------//
+    /**
+     * Search the wide region of interest for a time signature with some space on both sides.
+     * <p>
+     * It is the first item, unless there may be a key signature that was not recognized.
+     */
+    private void findFarCandidates ()
+    {
+        final boolean mayHaveKey = (staff.getKeyStop() == null) //
+                && (system.getStaves().size() > 1);
+
+        for (Space block : getFarBlocks(
+                getSpaces(),
+                roi.x + params.maxFarSpaceWidth,
+                params.minFarStopWidth)) {
+            if ((block.getWidth() >= params.minTimeWidth) //
+                    && (block.getWidth() <= params.maxFarWidth)) {
+                discardCandidates();
+                range.setStart(block.start);
+                range.setStop(block.stop);
+                processCandidates();
+
+                if (!wholes.isEmpty() || (!nums.isEmpty() && !dens.isEmpty())) {
+                    return;
+                }
+            }
+
+            if (!mayHaveKey) {
+                return;
             }
         }
     }
@@ -596,6 +640,19 @@ public class HeaderTimeBuilder
         return projection.getValue((roi.x + roi.width) - 1) > params.maxSpaceCumul;
     }
 
+    //--------//
+    // setFar //
+    //--------//
+    /**
+     * From now on, look for a time signature printed far from what precedes it, but with some space
+     * on both sides.
+     */
+    void setFar ()
+    {
+        far = true;
+        setRoi(params.farRoiWidth);
+    }
+
     //------------------//
     // searchCandidates //
     //------------------//
@@ -608,10 +665,52 @@ public class HeaderTimeBuilder
         browseProjection();
 
         if (range.hasStart() && (range.getWidth() >= params.minTimeWidth)) {
-            processWhole(); //   Look for whole time sigs (common, cut or combo like 6/8)
-            processHalf(NUM); // Look for top halves      (like 6/)
-            processHalf(DEN); // Look for bottom halves   (like /8)
+            processCandidates();
         }
+    }
+
+    //-------------------//
+    // processCandidates //
+    //-------------------//
+    /**
+     * Search the current abscissa range for whole, num and den candidates.
+     */
+    private void processCandidates ()
+    {
+        processWhole(); //   Look for whole time sigs (common, cut or combo like 6/8)
+        processHalf(NUM); // Look for top halves      (like 6/)
+        processHalf(DEN); // Look for bottom halves   (like /8)
+    }
+
+    //--------------//
+    // getFarBlocks //
+    //--------------//
+    /**
+     * Report the abscissa ranges of ink that are separated by wide enough spaces.
+     *
+     * @param spaces   the sequence of spaces in the region of interest
+     * @param maxStart maximum abscissa for the beginning of the first range
+     * @param minSpace minimum width of the space after each range
+     * @return the sequence of ink ranges, perhaps empty
+     */
+    static List<Space> getFarBlocks (List<Space> spaces,
+                                     int maxStart,
+                                     int minSpace)
+    {
+        final List<Space> blocks = new ArrayList<>();
+
+        if (!spaces.isEmpty() && ((spaces.get(0).stop + 1) <= maxStart)) {
+            int start = spaces.get(0).stop + 1;
+
+            for (Space space : spaces.subList(1, spaces.size())) {
+                if (space.getWidth() >= minSpace) {
+                    blocks.add(new Space(start, space.start - 1));
+                    start = space.stop + 1;
+                }
+            }
+        }
+
+        return blocks;
     }
 
     //-------------//
@@ -1302,7 +1401,7 @@ public class HeaderTimeBuilder
     //-------//
     // Space //
     //-------//
-    private static class Space
+    static class Space
     {
         /** Left abscissa. */
         protected final int start;
@@ -1315,6 +1414,11 @@ public class HeaderTimeBuilder
         {
             this.start = start;
             this.stop = stop;
+        }
+
+        public int getWidth ()
+        {
+            return stop - start + 1;
         }
 
         @Override

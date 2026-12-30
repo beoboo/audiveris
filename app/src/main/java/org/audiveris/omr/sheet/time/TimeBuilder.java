@@ -421,6 +421,10 @@ public abstract class TimeBuilder
                 5.5,
                 "Width of region of interest for a wide time signature, such as 12/8");
 
+        private final Scale.Fraction farRoiWidth = new Scale.Fraction(
+                14.0,
+                "Width of region of interest for a time signature far from what precedes it");
+
         private final Scale.Fraction yMargin = new Scale.Fraction(
                 0.10,
                 "Vertical white margin on raw rectangle");
@@ -486,6 +490,18 @@ public abstract class TimeBuilder
                 2.5,
                 "Maximum initial space before time signature");
 
+        private final Scale.Fraction maxFarSpaceWidth = new Scale.Fraction(
+                3.7,
+                "Maximum initial space before a time signature that is well read");
+
+        private final Scale.Fraction minFarStopWidth = new Scale.Fraction(
+                0.5,
+                "Minimum space after such a time signature");
+
+        private final Scale.Fraction maxFarWidth = new Scale.Fraction(
+                2.3,
+                "Maximum width of the ink of such a time signature");
+
         // Beware: A too small value might miss some time-sig items
         private final Scale.Fraction maxInnerSpace = new Scale.Fraction(
                 0.5,
@@ -514,7 +530,11 @@ public abstract class TimeBuilder
 
         final int wideRoiWidth;
 
+        final int farRoiWidth;
+
         final int maxFirstSpaceWidth;
+
+        final int maxFarSpaceWidth;
 
         final int maxInnerSpace;
 
@@ -526,6 +546,10 @@ public abstract class TimeBuilder
         final int minTimeWidth;
 
         final int maxTimeWidth;
+
+        final int maxFarWidth;
+
+        final int minFarStopWidth;
 
         final int minDigitWidth;
 
@@ -569,7 +593,9 @@ public abstract class TimeBuilder
                 final InterlineScale large = scale.getInterlineScale();
                 roiWidth = large.toPixels(constants.roiWidth);
                 wideRoiWidth = large.toPixels(constants.wideRoiWidth);
+                farRoiWidth = large.toPixels(constants.farRoiWidth);
                 maxFirstSpaceWidth = large.toPixels(constants.maxFirstSpaceWidth);
+                maxFarSpaceWidth = large.toPixels(constants.maxFarSpaceWidth);
                 maxInnerSpace = large.toPixels(constants.maxInnerSpace);
             }
 
@@ -579,6 +605,8 @@ public abstract class TimeBuilder
                 yMargin = specific.toPixels(constants.yMargin);
                 minTimeWidth = specific.toPixels(constants.minTimeWidth);
                 maxTimeWidth = specific.toPixels(constants.maxTimeWidth);
+                maxFarWidth = specific.toPixels(constants.maxFarWidth);
+                minFarStopWidth = specific.toPixels(constants.minFarStopWidth);
                 minDigitWidth = specific.toPixels(constants.minDigitWidth);
                 maxPlainStart = specific.toPixels(constants.maxPlainStart);
                 maxHalvesDx = specific.toPixels(constants.maxHalvesDx);

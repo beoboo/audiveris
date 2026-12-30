@@ -273,6 +273,9 @@ public abstract class PageCleaner
      * Erase from image the staff header part for each staff of a system.
      * There is one erased area per staff with an abscissa range from staff left abscissa to header
      * end.
+     * <p>
+     * If no key signature was recognized between the clef and the time signature, the room between
+     * them is not erased: a key signature may still be found there, sign by sign.
      *
      * @param system  the system to process
      * @param yMargin the vertical margin erased above and below each staff
@@ -290,7 +293,16 @@ public abstract class PageCleaner
             final int right = staff.getHeaderStop();
             final int top = staff.getFirstLine().yAt(right) - dy;
             final int bot = staff.getLastLine().yAt(right) + dy;
-            g.fillRect(left, top, right - left + 1, bot - top + 1);
+            final Integer clefStop = staff.getClefStop();
+            final Integer timeStart = staff.getTimeStart();
+
+            if ((staff.getKeyStop() == null) && (clefStop != null) && (timeStart != null) //
+                    && (timeStart > clefStop) && (timeStart <= right)) {
+                g.fillRect(left, top, clefStop - left + 1, bot - top + 1);
+                g.fillRect(timeStart, top, right - timeStart + 1, bot - top + 1);
+            } else {
+                g.fillRect(left, top, right - left + 1, bot - top + 1);
+            }
         }
     }
 

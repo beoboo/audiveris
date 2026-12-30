@@ -34,6 +34,7 @@ import org.junit.Test;
 import ij.process.ByteProcessor;
 
 import java.awt.Rectangle;
+import java.util.Arrays;
 
 /**
  * Class <code>HeaderTimeBuilderTest</code> checks the trimming of time signature digits, and
@@ -64,6 +65,41 @@ public class HeaderTimeBuilderTest
     public void testTrimAll ()
     {
         assertNull(HeaderTimeBuilder.getCore(buffer("......", "######"), 1));
+    }
+
+    /** The inks between wide spaces, whatever the narrow space within one of them. */
+    @Test
+    public void testFarBlocks ()
+    {
+        assertEquals(
+                "[Space(166-207), Space(261-289)]",
+                HeaderTimeBuilder.getFarBlocks(
+                        Arrays.asList(
+                                space(100, 165),
+                                space(180, 184),
+                                space(208, 260),
+                                space(290, 300)),
+                        178,
+                        10).toString());
+    }
+
+    /** No ink, no space after the ink, or first ink that is too far away. */
+    @Test
+    public void testFarBlocks_none ()
+    {
+        assertTrue(HeaderTimeBuilder.getFarBlocks(Arrays.asList(), 178, 10).isEmpty());
+        assertTrue(
+                HeaderTimeBuilder.getFarBlocks(Arrays.asList(space(100, 165)), 178, 10).isEmpty());
+        assertTrue(
+                HeaderTimeBuilder.getFarBlocks(
+                        Arrays.asList(space(100, 165), space(180, 184)),
+                        178,
+                        10).isEmpty());
+        assertTrue(
+                HeaderTimeBuilder.getFarBlocks(
+                        Arrays.asList(space(100, 190), space(208, 260)),
+                        178,
+                        10).isEmpty());
     }
 
     /** A digit goes from an outer staff line to the middle line. */
@@ -110,5 +146,11 @@ public class HeaderTimeBuilderTest
         }
 
         return buffer;
+    }
+
+    private static HeaderTimeBuilder.Space space (int start,
+                                                  int stop)
+    {
+        return new HeaderTimeBuilder.Space(start, stop);
     }
 }

@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,6 +59,11 @@ public class HeaderTimeColumn
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(HeaderTimeColumn.class);
+
+    //~ Instance fields ----------------------------------------------------------------------------
+
+    /** True to look for time signatures printed far from the clef or the key signature. */
+    private boolean far;
 
     //~ Constructors -------------------------------------------------------------------------------
 
@@ -116,8 +122,13 @@ public class HeaderTimeColumn
     protected TimeBuilder allocateBuilder (Staff staff)
     {
         int browseStart = staff.getHeaderStop();
+        final HeaderTimeBuilder builder = new HeaderTimeBuilder(staff, this, browseStart);
 
-        return new HeaderTimeBuilder(staff, this, browseStart);
+        if (far) {
+            builder.setFar();
+        }
+
+        return builder;
     }
 
     @Override
@@ -206,6 +217,17 @@ public class HeaderTimeColumn
                 b -> !((HeaderTimeBuilder) b).hasCandidates());
         completeVectors(vectors);
 
+        if (far) {
+            // What stands far from the clef and the key is generally a note or a rest
+            vectors.values().removeIf(v -> !isComplete(v) || !isWellRead(v) || !isAligned(v));
+
+            if (vectors.isEmpty()) {
+                cleanup();
+            }
+
+            return vectors;
+        }
+
         if (lacking && vectors.values().stream().noneMatch(this::isComplete)) {
             cleanup();
             vectors.clear();
@@ -226,6 +248,25 @@ public class HeaderTimeColumn
         }
 
         return vectors;
+    }
+
+    //-----------//
+    // isAligned //
+    //-----------//
+    /**
+     * Report whether all the time signatures of a vector stand at the same distance from the start
+     * of their staff.
+     *
+     * @param vector the vector of candidates for a time value
+     * @return true if so
+     */
+    private boolean isAligned (AbstractTimeInter[] vector)
+    {
+        final IntSummaryStatistics stats = Arrays.stream(vector).filter(
+                Objects::nonNull).mapToInt(
+                        t -> t.getCenter().x - t.getStaff().getHeaderStart()).summaryStatistics();
+
+        return (stats.getMax() - stats.getMin()) <= getMaxDxOffset(system.getSheet());
     }
 
     //------------//
@@ -260,6 +301,19 @@ public class HeaderTimeColumn
         return (pair.getGrade() >= constants.minSourceGrade.getValue())
                 && pair.getMembers().stream().allMatch(
                         digit -> digit.getGrade() >= constants.minSourceDigitGrade.getValue());
+    }
+
+    /**
+     * Report whether all the time signatures of a vector are well read.
+     *
+     * @param vector the vector of candidates for a time value
+     * @return true if so
+     */
+    private static boolean isWellRead (AbstractTimeInter[] vector)
+    {
+        return Arrays.stream(vector).filter(Objects::nonNull).allMatch(
+                t -> (t instanceof TimePairInter pair) ? isWellRead(pair)
+                        : (t.getGrade() >= constants.minSourceGrade.getValue()));
     }
 
     //------------//
@@ -351,7 +405,21 @@ public class HeaderTimeColumn
     @Override
     public int retrieveTime ()
     {
-        if (-1 != super.retrieveTime()) {
+        int offset = super.retrieveTime();
+
+        if ((offset == -1) && builders.values().stream().noneMatch(
+                b -> ((HeaderTimeBuilder) b).isPlainStart())) {
+            // Second attempt, with a wider region but stricter conditions
+            far = true;
+            builders.clear();
+            offset = super.retrieveTime();
+
+            if (offset != -1) {
+                logger.debug("System#{} time sig {} far from clef", system.getId(), timeValue);
+            }
+        }
+
+        if (offset != -1) {
             // Push abscissa end for each StaffHeader
             int maxTimeOffset = 0;
 
