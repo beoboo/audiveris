@@ -1532,21 +1532,10 @@ public class PartwiseBuilder
                 measures.size()); mit.hasPrevious();) {
             ScorePartwise.Part.Measure pmMeasure = mit.previous();
 
-            // Look backwards in measure items, checking staff
-            List<Object> items = pmMeasure.getNoteOrBackupOrForward();
+            final Clef clef = getLastClef(pmMeasure.getNoteOrBackupOrForward(), staffNumber);
 
-            for (ListIterator<Object> it = items.listIterator(items.size()); it.hasPrevious();) {
-                Object obj = it.previous();
-
-                if (obj instanceof Attributes attributes) {
-                    // Check for clef on proper staff
-                    for (Clef clef : attributes.getClef()) {
-                        // Check proper staff (in case of multi-staff part)
-                        if (Objects.equals(clef.getNumber(), staffNumber)) {
-                            return clef;
-                        }
-                    }
-                }
+            if (clef != null) {
+                return clef;
             }
         }
 
@@ -1991,6 +1980,13 @@ public class PartwiseBuilder
             Clef pmClef = buildClef(clef);
 
             if (isNewClef(pmClef)) {
+                // A clef found after some notes of the voice cannot be written before them
+                if (isBeforeNotes(
+                        current.pmAttributes,
+                        current.pmMeasure.getNoteOrBackupOrForward())) {
+                    current.pmAttributes = null;
+                }
+
                 getAttributes().getClef().add(pmClef);
             }
         } catch (Exception ex) {
@@ -4186,6 +4182,67 @@ public class PartwiseBuilder
         builder.processScore();
 
         return builder.scorePartwise;
+    }
+
+    //-------------//
+    // getLastClef //
+    //-------------//
+    /**
+     * Report the last clef written for the provided staff number, within the provided items of
+     * a measure.
+     * <p>
+     * An attributes element may hold several clefs of the same staff, the last one is in effect.
+     *
+     * @param items       the notes, attributes, etc written so far in the measure
+     * @param staffNumber the staff number in part (null for a part with a single staff)
+     * @return the last clef written for this staff, or null if none
+     */
+    static Clef getLastClef (List<Object> items,
+                             BigInteger staffNumber)
+    {
+        for (ListIterator<Object> it = items.listIterator(items.size()); it.hasPrevious();) {
+            if (it.previous() instanceof Attributes attributes) {
+                final List<Clef> clefs = attributes.getClef();
+
+                for (int i = clefs.size() - 1; i >= 0; i--) {
+                    // Check proper staff (in case of multi-staff part)
+                    if (Objects.equals(clefs.get(i).getNumber(), staffNumber)) {
+                        return clefs.get(i);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    //---------------//
+    // isBeforeNotes //
+    //---------------//
+    /**
+     * Report whether the provided attributes element is followed by some note or some move in
+     * time, so that what is added to it applies too early.
+     *
+     * @param attributes the attributes element being filled, or null
+     * @param items      the notes, attributes, etc written so far in the measure
+     * @return true if there is a note, a backup or a forward after the attributes
+     */
+    static boolean isBeforeNotes (Attributes attributes,
+                                  List<Object> items)
+    {
+        for (ListIterator<Object> it = items.listIterator(items.size()); it.hasPrevious();) {
+            final Object item = it.previous();
+
+            if (item == attributes) {
+                return false;
+            }
+
+            if ((item instanceof Note) || (item instanceof Backup) || (item instanceof Forward)) {
+                return attributes != null;
+            }
+        }
+
+        return false;
     }
 
     //---------//

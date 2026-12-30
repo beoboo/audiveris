@@ -24,8 +24,13 @@ package org.audiveris.omr.score;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.score.PartwiseBuilder.ChordSpot;
 import org.audiveris.omr.score.PartwiseBuilder.OctaveShiftEnds;
+import org.audiveris.proxymusic.Attributes;
+import org.audiveris.proxymusic.Backup;
+import org.audiveris.proxymusic.Clef;
+import org.audiveris.proxymusic.ClefSign;
 import org.audiveris.proxymusic.Direction;
 import org.audiveris.proxymusic.DirectionType;
+import org.audiveris.proxymusic.Note;
 import org.audiveris.proxymusic.ScorePartwise;
 import org.audiveris.proxymusic.util.Marshalling;
 
@@ -40,8 +45,10 @@ import org.w3c.dom.Document;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -49,6 +56,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
  * Unit tests for the clef that {@link PartwiseBuilder} takes as the clef which opens a system,
  * when it was not retrieved as a header clef: it must stand before any chord of its measure;
  * for the chords where the start and the stop of an octave shift are written;
+ * for the clefs that change within a measure;
  * and for the words of a direction, such as D.C.
  */
 public class PartwiseBuilderTest
@@ -141,6 +149,56 @@ public class PartwiseBuilderTest
                 new ByteArrayInputStream(os.toByteArray()));
         assertEquals(1, document.getElementsByTagName("words").getLength());
         assertEquals("D.C.", document.getElementsByTagName("words").item(0).getTextContent());
+    }
+
+    /** With two changes in a row, the second clef is the one in effect. */
+    @Test
+    public void testGetLastClef ()
+    {
+        final Attributes header = attributes(clef(1, ClefSign.G), clef(2, ClefSign.F));
+        final Attributes changes = attributes(clef(2, ClefSign.G), clef(2, ClefSign.F));
+        final List<Object> items = Arrays.asList(header, new Note(), changes, new Note());
+
+        assertEquals(ClefSign.F, PartwiseBuilder.getLastClef(items, number(2)).getSign());
+        assertEquals(ClefSign.G, PartwiseBuilder.getLastClef(items, number(1)).getSign());
+        assertNull(PartwiseBuilder.getLastClef(items, number(3)));
+    }
+
+    /** A clef found after a note is not written with the clefs that stand before this note. */
+    @Test
+    public void testIsBeforeNotes ()
+    {
+        final Attributes header = attributes(clef(1, ClefSign.G));
+        final Direction direction = new Direction();
+
+        assertFalse(PartwiseBuilder.isBeforeNotes(header, Arrays.asList(header)));
+        assertFalse(PartwiseBuilder.isBeforeNotes(header, Arrays.asList(header, direction)));
+        assertTrue(PartwiseBuilder.isBeforeNotes(header, Arrays.asList(header, new Note())));
+        assertTrue(PartwiseBuilder.isBeforeNotes(header, Arrays.asList(header, new Backup())));
+        assertFalse(PartwiseBuilder.isBeforeNotes(null, Arrays.asList(new Note())));
+    }
+
+    private static Attributes attributes (Clef... clefs)
+    {
+        final Attributes attributes = new Attributes();
+        attributes.getClef().addAll(Arrays.asList(clefs));
+
+        return attributes;
+    }
+
+    private static Clef clef (int staff,
+                              ClefSign sign)
+    {
+        final Clef clef = new Clef();
+        clef.setNumber(number(staff));
+        clef.setSign(sign);
+
+        return clef;
+    }
+
+    private static BigInteger number (int value)
+    {
+        return BigInteger.valueOf(value);
     }
 
     private static ChordSpot spot (int measure,
