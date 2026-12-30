@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.rhythm;
 
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.Rational;
 import org.audiveris.omr.sheet.ProcessingSwitch;
 import org.audiveris.omr.sheet.Staff;
@@ -175,7 +176,8 @@ public class StackRhythm
      */
     private static boolean hasTuplets (Measure measure)
     {
-        return (measure != null) && !measure.getTuplets().isEmpty();
+        return (measure != null) && measure.getTuplets().stream().anyMatch(
+                t -> t.getShape() != Shape.TUPLET_FIVE);
     }
 
     //---------//
@@ -358,6 +360,19 @@ public class StackRhythm
 
         if ((longBeamed != null) && longBeamed.ok()) {
             logger.debug("{} read with long beam groups as tuplets", measure);
+
+            return true;
+        }
+
+        // Beam groups that look like quintuplets?
+        final Quality fives = MeasureRhythm.processWithBeamTuplets(
+                measure,
+                MeasureRhythm.FIVES,
+                false,
+                false);
+
+        if ((fives != null) && fives.ok()) {
+            logger.debug("{} read with beam groups as quintuplets", measure);
 
             return true;
         }

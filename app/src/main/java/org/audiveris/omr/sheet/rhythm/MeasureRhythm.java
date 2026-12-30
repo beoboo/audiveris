@@ -102,6 +102,9 @@ public class MeasureRhythm
 
     private static final Translator ct = new Translator();
 
+    /** Number of chords that stands for beam groups read as quintuplets, and nothing else. */
+    static final int FIVES = 5;
+
     //~ Instance fields ----------------------------------------------------------------------------
 
     /** The dedicated measure. */
@@ -184,7 +187,8 @@ public class MeasureRhythm
      * @param implicitTuplets true to look for tuplets that have no printed sign, wherever times
      *                        disagree
      * @param beamTuplets     minimum number of chords of the beam groups that are first assigned
-     *                        tuplets if they look like tuplets, zero for no such assignment
+     *                        tuplets if they look like tuplets, zero for no such assignment,
+     *                        {@link #FIVES} for the beam groups that look like quintuplets
      * @param guessTimes      true to guess a time offset for a chord that would get none
      * @param heldStart       true to start the measure with the chords that follow a measure-long
      *                        chord
@@ -784,7 +788,12 @@ public class MeasureRhythm
         clearInterleavedRests();
         detectInterleavedRests();
 
-        if ((beamTuplets > 0) && tupletGenerator.generateBeamTuplets(beamTuplets).isEmpty()) {
+        if ((beamTuplets == FIVES) && tupletGenerator.generateBeamFives().isEmpty()) {
+            return false; // Nothing to try
+        }
+
+        if ((beamTuplets > 0) && (beamTuplets != FIVES) //
+                && tupletGenerator.generateBeamTuplets(beamTuplets).isEmpty()) {
             return false; // Nothing to try
         }
 

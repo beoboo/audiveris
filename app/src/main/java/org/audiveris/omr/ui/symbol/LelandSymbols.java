@@ -225,6 +225,7 @@ public class LelandSymbols
             case TREMOLO_1 -> ints(0xE220);
             case TREMOLO_2 -> ints(0xE221);
             case TREMOLO_3 -> ints(0xE222);
+            case TUPLET_FIVE -> ints(0xE885);
             case TUPLET_SIX -> ints(0xE886);
             case TUPLET_THREE -> ints(0xE883);
             case TURN -> ints(0xE567);

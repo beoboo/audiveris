@@ -90,6 +90,39 @@ public class TupletGeneratorTest
         assertTrue(TupletGenerator.isTupletRun(run(3, SIXTEENTH), true));
     }
 
+    /** Stems of a quintuplet with an accidental, then of six notes when one of them is missed. */
+    @Test
+    public void testIsEvenlySpaced ()
+    {
+        assertTrue(TupletGenerator.isEvenlySpaced(List.of(100, 131, 160, 204, 233)));
+        assertFalse(TupletGenerator.isEvenlySpaced(List.of(293, 349, 378, 437, 467)));
+        assertFalse(TupletGenerator.isEvenlySpaced(List.of(100, 100, 130, 160, 190)));
+    }
+
+    /** Groups of 5 or 10 equal notes may be quintuplets, but are no run of triplets. */
+    @Test
+    public void testIsFiveRun ()
+    {
+        assertTrue(TupletGenerator.isFiveRun(run(5, SIXTEENTH)));
+        assertTrue(TupletGenerator.isFiveRun(run(10, SIXTEENTH)));
+        assertFalse(TupletGenerator.isTupletRun(run(5, SIXTEENTH), false));
+        assertFalse(TupletGenerator.isTupletRun(run(10, SIXTEENTH), false));
+    }
+
+    /** Other counts, mixed notes, dotted notes and chords with no duration are no quintuplets. */
+    @Test
+    public void testIsFiveRun_others ()
+    {
+        assertFalse(TupletGenerator.isFiveRun(run(0, SIXTEENTH)));
+        assertFalse(TupletGenerator.isFiveRun(run(4, SIXTEENTH)));
+        assertFalse(TupletGenerator.isFiveRun(run(6, SIXTEENTH)));
+        assertFalse(
+                TupletGenerator.isFiveRun(
+                        Arrays.asList(EIGHTH, SIXTEENTH, SIXTEENTH, SIXTEENTH, SIXTEENTH)));
+        assertFalse(TupletGenerator.isFiveRun(run(5, new Rational(3, 32))));
+        assertFalse(TupletGenerator.isFiveRun(run(5, null)));
+    }
+
     @Test
     public void testIsCompound ()
     {

@@ -461,6 +461,7 @@ public class TupletsBuilder
     {
         return switch (shape) {
             case TUPLET_THREE -> 3;
+            case TUPLET_FIVE -> 5;
             case TUPLET_SIX -> 6;
             default -> {
                 logger.error(ct.trans("incorrect.tuplet.shape", shape));

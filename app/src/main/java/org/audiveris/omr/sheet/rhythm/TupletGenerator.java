@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.rhythm;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.math.Rational;
@@ -33,7 +35,9 @@ import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
 import org.audiveris.omr.sig.inter.BeamGroupInter;
+import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.Inters;
+import org.audiveris.omr.sig.inter.StemInter;
 import org.audiveris.omr.sig.inter.TupletInter;
 import org.audiveris.omr.sig.relation.ChordTupletRelation;
 import org.audiveris.omr.sig.relation.Relation;
@@ -77,6 +81,8 @@ import java.util.TreeMap;
 public class TupletGenerator
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(TupletGenerator.class);
 
@@ -350,6 +356,60 @@ public class TupletGenerator
     }
 
     //-------------------//
+    // generateBeamFives //
+    //-------------------//
+    /**
+     * Generate implicit quintuplets for the beam groups of the measure that look like quintuplets,
+     * regardless of any time offset.
+     * <p>
+     * A single group of 5 chords is more likely a group of 4 with a false note.
+     * So, nothing is generated for it unless the previous measure has quintuplets.
+     *
+     * @return the generated implicit tuplets, perhaps none
+     * @see #isFiveRun
+     */
+    public List<TupletInter> generateBeamFives ()
+    {
+        final AbstractTimeInter timeSig = measure.getStack().getCurrentTimeSignature();
+
+        if ((timeSig != null) && isCompound(timeSig.getTimeRational())) {
+            return Collections.emptyList();
+        }
+
+        final List<List<AbstractChordInter>> fives = new ArrayList<>();
+
+        for (BeamGroupInter beamGroup : measure.getBeamGroups()) {
+            final List<AbstractChordInter> chords = beamGroup.getChords();
+            final List<Rational> durations = new ArrayList<>();
+            boolean eligible = true;
+
+            for (AbstractChordInter ch : chords) {
+                eligible &= (ch.getMeasure() == measure) && !ch.hasTuplet();
+                durations.add(ch.getDurationSansTuplet());
+            }
+
+            if (eligible && isFiveRun(durations) && isComplete(chords)) {
+                for (int i = 0; i < chords.size(); i += 5) {
+                    fives.add(chords.subList(i, i + 5));
+                }
+            }
+        }
+
+        final Measure previous = measure.getPrecedingInPage();
+        final boolean follows = (previous != null) && previous.getTuplets().stream().anyMatch(
+                t -> t.getShape() == Shape.TUPLET_FIVE);
+        final List<TupletInter> created = new ArrayList<>();
+
+        if ((fives.size() >= 2) || follows) {
+            for (List<AbstractChordInter> chords : fives) {
+                created.add(generateOneTuplet(chords, Shape.TUPLET_FIVE));
+            }
+        }
+
+        return created;
+    }
+
+    //-------------------//
     // generateOneTuplet //
     //-------------------//
     /**
@@ -368,6 +428,27 @@ public class TupletGenerator
      */
     public TupletInter generateOneTuplet (List<AbstractChordInter> group)
     {
+        // Simplistic approach
+        final int nb = (int) Math.rint(group.size() / 3.0);
+
+        return generateOneTuplet(group, (nb == 1) ? Shape.TUPLET_THREE : Shape.TUPLET_SIX);
+    }
+
+    //-------------------//
+    // generateOneTuplet //
+    //-------------------//
+    /**
+     * Generate one implicit tuplet of the provided shape for the provided group of chords.
+     * <p>
+     * If the chords are already linked to a tuplet, this existing tuplet is returned.
+     *
+     * @param group the group of chords
+     * @param shape the tuplet shape
+     * @return the generated implicit tuplet
+     */
+    private TupletInter generateOneTuplet (List<AbstractChordInter> group,
+                                           Shape shape)
+    {
         final SIGraph sig = system.getSig();
 
         // Existing tuplet?
@@ -376,11 +457,6 @@ public class TupletGenerator
                 return (TupletInter) sig.getOppositeInter(ch, rel);
             }
         }
-
-        // Simplistic approach
-        final int size = group.size();
-        final int nb = (int) Math.rint(size / 3.0);
-        final Shape shape = (nb == 1) ? Shape.TUPLET_THREE : Shape.TUPLET_SIX;
 
         final TupletInter tuplet = new TupletInter(null, shape, 1.0);
         tuplet.setImplicit(true);
@@ -462,6 +538,101 @@ public class TupletGenerator
         return (time != null) && (time.den >= 8) && ((time.num % 3) == 0);
     }
 
+    //------------//
+    // isComplete //
+    //------------//
+    /**
+     * Report whether no note was missed among the chords of a beam group.
+     * <p>
+     * Six notes would otherwise look like a quintuplet, when one of them is missing (there is a
+     * larger gap) or shares the stem of its neighbor (there are two heads side by side).
+     *
+     * @param chords the chords of the beam group, from left to right
+     * @return true if so
+     */
+    private boolean isComplete (List<AbstractChordInter> chords)
+    {
+        final int maxWidth = scale.toPixels(constants.maxHeadsWidth);
+        final List<Integer> abscissae = new ArrayList<>();
+
+        for (AbstractChordInter chord : chords) {
+            final StemInter stem = chord.getStem();
+            abscissae.add((stem != null) ? stem.getCenter().x : chord.getCenter().x);
+
+            Rectangle heads = null;
+
+            for (Inter note : chord.getNotes()) {
+                heads = (heads == null) ? note.getBounds() : heads.union(note.getBounds());
+            }
+
+            if ((heads != null) && (heads.width > maxWidth)) {
+                return false;
+            }
+        }
+
+        return isEvenlySpaced(abscissae);
+    }
+
+    //----------------//
+    // isEvenlySpaced //
+    //----------------//
+    /**
+     * Report whether the notes are at similar distances from each other.
+     * Accidentals make a gap a bit larger, not twice as large.
+     *
+     * @param abscissae the notes abscissae, from left to right
+     * @return true if so
+     */
+    static boolean isEvenlySpaced (List<Integer> abscissae)
+    {
+        int min = Integer.MAX_VALUE;
+        int max = 0;
+
+        for (int i = 1; i < abscissae.size(); i++) {
+            final int gap = abscissae.get(i) - abscissae.get(i - 1);
+            min = Math.min(min, gap);
+            max = Math.max(max, gap);
+        }
+
+        return (min > 0) && (max <= (min * constants.maxGapRatio.getValue()));
+    }
+
+    //-----------//
+    // isFiveRun //
+    //-----------//
+    /**
+     * Report whether the chords of one beam group can be read as one or two quintuplets.
+     * <p>
+     * This is so for 5 or 10 chords (or interleaved rests) of the same plain duration.
+     *
+     * @param durations the chords durations, with no tuplet effect
+     * @return true if so
+     */
+    static boolean isFiveRun (List<Rational> durations)
+    {
+        return ((durations.size() == 5) || (durations.size() == 10)) && isPlainRun(durations);
+    }
+
+    //------------//
+    // isPlainRun //
+    //------------//
+    /**
+     * Report whether the durations are all the same, with no dot.
+     *
+     * @param durations the chords durations, at least one
+     * @return true if so
+     */
+    private static boolean isPlainRun (List<Rational> durations)
+    {
+        final Rational first = durations.get(0);
+
+        if ((first == null) || (first.num != 1)) {
+            return false; // Dotted value
+        }
+
+        return durations.stream().allMatch(first::equals);
+    }
+
     //-------------//
     // isTupletRun //
     //-------------//
@@ -484,20 +655,12 @@ public class TupletGenerator
             return false;
         }
 
-        final Rational first = durations.get(0);
-
-        if ((first == null) || (first.num != 1)) {
-            return false; // Dotted value
-        }
-
-        for (Rational duration : durations) {
-            if (!first.equals(duration)) {
-                return false;
-            }
+        if (!isPlainRun(durations)) {
+            return false;
         }
 
         // Compound beat is at least 3/8 for x/8 signatures
-        return !compound || (first.times(size).compareTo(new Rational(3, 8)) < 0);
+        return !compound || (durations.get(0).times(size).compareTo(new Rational(3, 8)) < 0);
     }
 
     //-------------------//
@@ -563,5 +726,22 @@ public class TupletGenerator
                 dim.height);
 
         return tupletBox;
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Scale.Fraction maxHeadsWidth = new Scale.Fraction(
+                1.9,
+                "Maximum width of the heads of a chord, when none of them is beside another one");
+
+        private final Constant.Ratio maxGapRatio = new Constant.Ratio(
+                1.8,
+                "Maximum ratio between the largest and the smallest gap in a quintuplet");
     }
 }

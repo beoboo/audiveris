@@ -513,6 +513,11 @@ public enum Shape
     VERTICAL_SERIF,
 
     //
+    // Tuplets that are only inferred ---
+    //
+    TUPLET_FIVE,
+
+    //
     // Other stuff ---
     //
     FORWARD,
