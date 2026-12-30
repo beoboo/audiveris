@@ -161,6 +161,38 @@ public class PeakGraph
         return false;
     }
 
+    //------------------//
+    // areWellConnected //
+    //------------------//
+    /**
+     * Report whether the two provided staves are connected by several bar lines, over a large part
+     * of the staff width.
+     * <p>
+     * This is the case of a system that starts with a repeat sign located after the clefs, and ends
+     * with the time signature of the next system, located after the last bar line.
+     *
+     * @param top         top staff
+     * @param bottom      bottom staff
+     * @param connections all the connections found in sheet
+     * @return true if so
+     */
+    private boolean areWellConnected (Staff top,
+                                      Staff bottom,
+                                      List<BarConnection> connections)
+    {
+        final List<Integer> starts = connections.stream().filter(
+                c -> (c.topPeak.getStaff() == top) && (c.bottomPeak.getStaff() == bottom) && (c
+                        .getGrade() >= constants.minGoodConnectionGrade.getValue())).map(
+                                c -> c.bottomPeak.getStart()).sorted().toList();
+
+        return areWellSpread(
+                starts,
+                (int) Math.rint(
+                        constants.minConnectionSpread.getValue() * (bottom.getAbscissa(RIGHT)
+                                - bottom.getAbscissa(LEFT))),
+                params.minConnectionGap);
+    }
+
     //    //-------------//
     //    // alignGroups //
     //    //-------------//
@@ -1026,7 +1058,9 @@ public class PeakGraph
         final Integer[] systemTops = new Integer[staffManager.getStaffCount()];
 
         // Connections are ordered per top staff then per abscissa.
-        for (BarConnection connection : getConnections()) {
+        final List<BarConnection> connections = getConnections();
+
+        for (BarConnection connection : connections) {
             logger.debug("{}", connection);
 
             final StaffPeak p1 = connection.topPeak;
@@ -1043,14 +1077,15 @@ public class PeakGraph
                 // Check it is not located too far on right after staff left abscissa
                 // TODO: What if very first connection is missing but we have more on right?
                 // Answer: check connection on staff right side as a second chance...
+                // And check for several connections along the staff as a third chance.
                 // For 1-line staff, the left abscissa is not reliable at all
                 if (!p2.getStaff().isOneLineStaff()) {
                     final int xOffset = p2.getStart() - p2.getStaff().getAbscissa(LEFT);
 
                     if (xOffset > params.maxFirstConnectionXOffset) {
-                        if ((p2 == projectorOf(p2.getStaff()).getLastPeak()) || !areRightConnected(
-                                p1.getStaff(),
-                                p2.getStaff())) {
+                        if (((p2 == projectorOf(p2.getStaff()).getLastPeak())
+                                || !areRightConnected(p1.getStaff(), p2.getStaff()))
+                                && !areWellConnected(p1.getStaff(), p2.getStaff(), connections)) {
                             continue;
                         }
                     }
@@ -1409,6 +1444,36 @@ public class PeakGraph
         return total;
     }
 
+    //~ Static Methods -----------------------------------------------------------------------------
+
+    //---------------//
+    // areWellSpread //
+    //---------------//
+    /**
+     * Report whether there are at least 3 distinct bar lines, spread over the provided width.
+     *
+     * @param starts   the sorted abscissae of the connections, a double bar giving 2 of them
+     * @param minWidth minimum distance between the first and the last ones
+     * @param minGap   minimum distance between two distinct bar lines
+     * @return true if so
+     */
+    static boolean areWellSpread (List<Integer> starts,
+                                  int minWidth,
+                                  int minGap)
+    {
+        int count = 0;
+        int last = 0; // Abscissa of last distinct bar line
+
+        for (int start : starts) {
+            if ((count == 0) || ((start - last) >= minGap)) {
+                count++;
+                last = start;
+            }
+        }
+
+        return (count >= 3) && ((last - starts.get(0)) >= minWidth);
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -1468,6 +1533,18 @@ public class PeakGraph
         private final Scale.Fraction maxFirstConnectionXOffset = new Scale.Fraction(
                 2.0,
                 "Max horizontal offset between staff start and first connection");
+
+        private final Constant.Ratio minGoodConnectionGrade = new Constant.Ratio(
+                0.65,
+                "Minimum grade for a connection that is not at the start or at the end of staves");
+
+        private final Scale.Fraction minConnectionGap = new Scale.Fraction(
+                4.0,
+                "Minimum horizontal gap between two connections that are not a double bar");
+
+        private final Constant.Ratio minConnectionSpread = new Constant.Ratio(
+                0.5,
+                "Minimum part of staff width between first and last good connections");
     }
 
     //------------//
@@ -1499,6 +1576,8 @@ public class PeakGraph
 
         final int maxFirstConnectionXOffset;
 
+        final int minConnectionGap;
+
         /**
          * Creates a new Parameters object.
          *
@@ -1518,6 +1597,7 @@ public class PeakGraph
             bracketLookupExtension = scale.toPixels(constants.bracketLookupExtension);
             maxCloseGap = scale.toPixels(constants.maxCloseGap);
             maxFirstConnectionXOffset = scale.toPixels(constants.maxFirstConnectionXOffset);
+            minConnectionGap = scale.toPixels(constants.minConnectionGap);
 
             if (logger.isDebugEnabled()) {
                 new Dumping().dump(this);
