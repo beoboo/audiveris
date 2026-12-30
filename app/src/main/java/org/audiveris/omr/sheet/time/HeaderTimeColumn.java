@@ -21,10 +21,23 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.time;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.glyph.ShapeSet;
+import org.audiveris.omr.score.TimeValue;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sig.inter.AbstractTimeInter;
+import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.util.ChartPlotter;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Arrays;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * A subclass of {@link TimeColumn}, specifically meant for managing times in a system
@@ -35,6 +48,12 @@ import org.audiveris.omr.util.ChartPlotter;
 public class HeaderTimeColumn
         extends TimeColumn
 {
+    //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
+
+    private static final Logger logger = LoggerFactory.getLogger(HeaderTimeColumn.class);
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -104,6 +123,38 @@ public class HeaderTimeColumn
         }
     }
 
+    //-----------------//
+    // getValueVectors //
+    //-----------------//
+    /**
+     * {@inheritDoc}
+     * <p>
+     * On a line that begins with neither a clef nor a key signature (as most lines of a lead sheet
+     * do), what comes first is nearly always a note or a rest.
+     * So there, a time signature must be a rather good one, and stand right at the line start.
+     */
+    @Override
+    protected Map<TimeValue, AbstractTimeInter[]> getValueVectors ()
+    {
+        final Map<TimeValue, AbstractTimeInter[]> vectors = super.getValueVectors();
+
+        if (builders.values().stream().allMatch(b -> ((HeaderTimeBuilder) b).isPlainStart())) {
+            final boolean atStart = builders.values().stream().anyMatch(
+                    b -> ((HeaderTimeBuilder) b).isRightAtStart());
+            vectors.values().removeIf(
+                    v -> !atStart || (Arrays.stream(v).filter(Objects::nonNull).mapToDouble(
+                            AbstractTimeInter::getGrade).average().orElse(0) < constants.minPlainGrade
+                                    .getValue()));
+
+            if (vectors.isEmpty()) {
+                logger.debug("System#{} no reliable time sig on plain line", system.getId());
+                cleanup();
+            }
+        }
+
+        return vectors;
+    }
+
     //------------//
     // lookupTime //
     //------------//
@@ -148,6 +199,40 @@ public class HeaderTimeColumn
         return maxTimeOffset;
     }
 
+    //----------------//
+    // purgeUnaligned //
+    //----------------//
+    /**
+     * A common or cut time sign is centered on the staff middle line.
+     * <p>
+     * The sign of one staff may be joined to some noise, hence the position is not checked on every
+     * staff. But when no staff has a sign of this kind at the right place, all of them are something
+     * else: a digit, a note, a clef...
+     */
+    @Override
+    protected void purgeUnaligned ()
+    {
+        for (Shape shape : ShapeSet.SingleWholeTimes) {
+            final boolean centered = builders.values().stream().anyMatch(
+                    b -> b.wholes.stream().anyMatch(
+                            w -> (w.getShape() == shape) && ((HeaderTimeBuilder) b).isCentered(
+                                    w.getGlyph(),
+                                    shape)));
+
+            if (!centered) {
+                for (TimeBuilder builder : builders.values()) {
+                    for (Inter whole : builder.wholes) {
+                        if (whole.getShape() == shape) {
+                            whole.remove();
+                        }
+                    }
+
+                    builder.wholes.removeIf(Inter::isRemoved);
+                }
+            }
+        }
+    }
+
     //--------------//
     // retrieveTime //
     //--------------//
@@ -178,5 +263,18 @@ public class HeaderTimeColumn
         } else {
             return -1;
         }
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio minPlainGrade = new Constant.Ratio(
+                0.25,
+                "Minimum grade of a time signature on a line with no clef and no key");
     }
 }

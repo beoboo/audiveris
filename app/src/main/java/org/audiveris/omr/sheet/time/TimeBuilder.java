@@ -415,6 +415,14 @@ public abstract class TimeBuilder
                 2.0,
                 "Maximum width for a time signature");
 
+        private final Scale.Fraction minDigitWidth = new Scale.Fraction(
+                1.1,
+                "Minimum width for a time digit");
+
+        private final Scale.Fraction maxPlainStart = new Scale.Fraction(
+                1.5,
+                "Maximum space before a time signature on a line with no clef and no key");
+
         private final Scale.Fraction maxHalvesDx = new Scale.Fraction(
                 1,
                 "Maximum abscissa shift between top & bottom halves of a time signature");
@@ -497,6 +505,10 @@ public abstract class TimeBuilder
 
         final int maxTimeWidth;
 
+        final int minDigitWidth;
+
+        final int maxPlainStart;
+
         final int maxHalvesDx;
 
         final int maxOneGap;
@@ -543,6 +555,8 @@ public abstract class TimeBuilder
                 yMargin = specific.toPixels(constants.yMargin);
                 minTimeWidth = specific.toPixels(constants.minTimeWidth);
                 maxTimeWidth = specific.toPixels(constants.maxTimeWidth);
+                minDigitWidth = specific.toPixels(constants.minDigitWidth);
+                maxPlainStart = specific.toPixels(constants.maxPlainStart);
                 maxHalvesDx = specific.toPixels(constants.maxHalvesDx);
                 maxOneGap = specific.toPixels(constants.maxOneGap);
                 maxOneOverlap = specific.toPixels(constants.maxOneOverlap);

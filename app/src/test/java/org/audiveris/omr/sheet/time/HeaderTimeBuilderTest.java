@@ -21,8 +21,14 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.time;
 
+import org.audiveris.omr.glyph.Shape;
+import static org.audiveris.omr.sheet.time.TimeBuilder.TimeKind.DEN;
+import static org.audiveris.omr.sheet.time.TimeBuilder.TimeKind.NUM;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import ij.process.ByteProcessor;
@@ -30,7 +36,8 @@ import ij.process.ByteProcessor;
 import java.awt.Rectangle;
 
 /**
- * Class <code>HeaderTimeBuilderTest</code> checks the trimming of time signature digits.
+ * Class <code>HeaderTimeBuilderTest</code> checks the trimming of time signature digits, and
+ * the place of digits and signs in the staff.
  */
 public class HeaderTimeBuilderTest
 {
@@ -57,6 +64,39 @@ public class HeaderTimeBuilderTest
     public void testTrimAll ()
     {
         assertNull(HeaderTimeBuilder.getCore(buffer("......", "######"), 1));
+    }
+
+    /** A digit goes from an outer staff line to the middle line. */
+    @Test
+    public void testDigitPlace ()
+    {
+        assertTrue(HeaderTimeBuilder.isDigitPlace(NUM, -3.8, -0.3));
+        assertTrue(HeaderTimeBuilder.isDigitPlace(DEN, 0.3, 3.8));
+        // Lines removed together with a part of the digit
+        assertTrue(HeaderTimeBuilder.isDigitPlace(NUM, -3.4, -0.7));
+        assertTrue(HeaderTimeBuilder.isDigitPlace(DEN, 0.7, 3.4));
+        // Upper and lower halves of a rest
+        assertFalse(HeaderTimeBuilder.isDigitPlace(NUM, -2.8, -0.3));
+        assertFalse(HeaderTimeBuilder.isDigitPlace(DEN, 0.3, 2.9));
+        // A note head on the second line
+        assertFalse(HeaderTimeBuilder.isDigitPlace(NUM, -3.8, -1.5));
+        assertFalse(HeaderTimeBuilder.isDigitPlace(DEN, 1.5, 3.8));
+    }
+
+    /** A common time sign and a cut time sign are centered on the middle line. */
+    @Test
+    public void testCentered ()
+    {
+        assertTrue(HeaderTimeBuilder.isCentered(Shape.COMMON_TIME, -2.2, 2.1));
+        assertTrue(HeaderTimeBuilder.isCentered(Shape.CUT_TIME, -3.8, 3.7));
+        // Digit 6 of number 16
+        assertFalse(HeaderTimeBuilder.isCentered(Shape.COMMON_TIME, -0.1, 3.8));
+        // Upper half of digit 3
+        assertFalse(HeaderTimeBuilder.isCentered(Shape.COMMON_TIME, -3.9, 0.2));
+        // An eighth note, higher than a common time sign
+        assertFalse(HeaderTimeBuilder.isCentered(Shape.COMMON_TIME, -3.4, 3.6));
+        // A quarter note, with its head on the top line
+        assertFalse(HeaderTimeBuilder.isCentered(Shape.CUT_TIME, -3.9, 2.2));
     }
 
     private static ByteProcessor buffer (String... rows)

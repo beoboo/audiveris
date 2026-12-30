@@ -23,6 +23,8 @@ package org.audiveris.omr.sheet.time;
 
 import org.audiveris.omr.classifier.Evaluation;
 import org.audiveris.omr.classifier.ShapeClassifier;
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.GlyphCluster;
 import org.audiveris.omr.glyph.GlyphFactory;
@@ -30,6 +32,7 @@ import org.audiveris.omr.glyph.GlyphIndex;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.glyph.Shape;
+import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.math.GeoOrder;
 import org.audiveris.omr.math.IntegerFunction;
 import org.audiveris.omr.run.Orientation;
@@ -50,6 +53,9 @@ import org.audiveris.omr.sig.inter.TimeNumberInter;
 import org.audiveris.omr.sig.inter.TimeWholeInter;
 import org.audiveris.omr.sig.relation.BarGroupRelation;
 import org.audiveris.omr.util.ChartPlotter;
+import org.audiveris.omr.util.VerticalSide;
+import static org.audiveris.omr.util.VerticalSide.BOTTOM;
+import static org.audiveris.omr.util.VerticalSide.TOP;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +95,8 @@ public class HeaderTimeBuilder
         extends TimeBuilder
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(HeaderTimeBuilder.class);
 
@@ -597,6 +605,112 @@ public class HeaderTimeBuilder
         return null;
     }
 
+    //------------//
+    // isCentered //
+    //------------//
+    /**
+     * Report whether the provided glyph is centered on the staff middle line, as a common or a cut
+     * time sign is.
+     *
+     * @param glyph the glyph to check
+     * @param shape COMMON_TIME or CUT_TIME
+     * @return true if so
+     */
+    boolean isCentered (Glyph glyph,
+                        Shape shape)
+    {
+        return isCentered(shape, pitchOf(glyph, TOP), pitchOf(glyph, BOTTOM));
+    }
+
+    /**
+     * Report whether a sign is centered on the staff middle line.
+     *
+     * @param shape  COMMON_TIME or CUT_TIME
+     * @param top    pitch position of the sign top
+     * @param bottom pitch position of the sign bottom
+     * @return true if so
+     */
+    static boolean isCentered (Shape shape,
+                               double top,
+                               double bottom)
+    {
+        // The vertical stroke of a cut time sign is as long as the staff height
+        return (Math.abs((top + bottom) / 2) <= constants.maxCenterPitch.getValue())
+                && ((shape != Shape.COMMON_TIME)
+                        || ((bottom - top) <= constants.maxCommonHeight.getValue()));
+    }
+
+    //--------------//
+    // isDigitPlace //
+    //--------------//
+    /**
+     * Report whether a glyph stands where a time digit does: it fills one half of the staff.
+     *
+     * @param half   which half (top or bottom) is being searched for
+     * @param top    pitch position of the glyph top
+     * @param bottom pitch position of the glyph bottom
+     * @return true if so
+     */
+    static boolean isDigitPlace (TimeKind half,
+                                 double top,
+                                 double bottom)
+    {
+        final double outer = constants.minOuterPitch.getValue();
+        final double inner = constants.maxInnerPitch.getValue();
+
+        return (half == NUM) ? ((top <= -outer) && (bottom >= -inner))
+                : ((bottom >= outer) && (top <= inner));
+    }
+
+    //--------------//
+    // isPlainStart //
+    //--------------//
+    /**
+     * Report whether the staff begins with neither a clef nor a key signature.
+     *
+     * @return true if so
+     */
+    boolean isPlainStart ()
+    {
+        return range.browseStart <= staff.getHeaderStart();
+    }
+
+    //----------------//
+    // isRightAtStart //
+    //----------------//
+    /**
+     * Report whether the first item found is close enough to the start of the staff, for a line
+     * that begins with neither a clef nor a key signature.
+     *
+     * @return true if so
+     */
+    boolean isRightAtStart ()
+    {
+        return range.hasStart()
+                && ((range.getStart() - range.browseStart) <= params.maxPlainStart);
+    }
+
+    //---------//
+    // pitchOf //
+    //---------//
+    /**
+     * Report the pitch position of the top or the bottom of a glyph.
+     *
+     * @param glyph the provided glyph
+     * @param side  TOP or BOTTOM
+     * @return the pitch position, the staff middle line being 0
+     */
+    private double pitchOf (Glyph glyph,
+                            VerticalSide side)
+    {
+        final Rectangle box = glyph.getBounds();
+
+        return staff.pitchPositionOf(
+                new Point2D.Double(
+                        box.getCenterX(),
+                        (side == TOP) ? box.y : ((box.y + box.height) - 1)));
+    }
+
     //-------------//
     // processHalf //
     //-------------//
@@ -631,6 +745,9 @@ public class HeaderTimeBuilder
         if (half == NUM) {
             buildTwelve(parts, adapter.bestMap);
         }
+
+        // A quarter rest may look like two digits, but it is narrower
+        adapter.bestMap.values().removeIf(i -> i.getGlyph().getWidth() < params.minDigitWidth);
 
         if (!adapter.bestMap.isEmpty()) {
             for (Map.Entry<Shape, Inter> entry : adapter.bestMap.entrySet()) {
@@ -828,6 +945,33 @@ public class HeaderTimeBuilder
 
     //~ Inner Classes ------------------------------------------------------------------------------
 
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Double maxCenterPitch = new Constant.Double(
+                "pitch",
+                0.5,
+                "Maximum distance of a common or cut time sign center from staff middle line");
+
+        private final Constant.Double maxCommonHeight = new Constant.Double(
+                "pitch",
+                6.0,
+                "Maximum height of a common time sign");
+
+        private final Constant.Double minOuterPitch = new Constant.Double(
+                "pitch",
+                3.2,
+                "Minimum pitch reached by a time digit towards the outer staff line");
+
+        private final Constant.Double maxInnerPitch = new Constant.Double(
+                "pitch",
+                1.1,
+                "Maximum pitch left between a time digit and the staff middle line");
+    }
+
     //-------------//
     // HalfAdapter //
     //-------------//
@@ -854,6 +998,11 @@ public class HeaderTimeBuilder
                                    Set<Glyph> parts)
         {
             trials++;
+
+            // A rest or a note may look like a digit, but it generally lies elsewhere
+            if (!isDigitPlace(half, pitchOf(glyph, TOP), pitchOf(glyph, BOTTOM))) {
+                return;
+            }
 
             if (glyph.getId() == 0) {
                 glyph = system.registerGlyph(glyph, null);
@@ -1002,6 +1151,11 @@ public class HeaderTimeBuilder
                 final Shape shape = eval.shape;
 
                 if (wholeShapes.contains(shape)) {
+                    if (!ShapeSet.SingleWholeTimes.contains(shape) && !isStaffHigh(glyph)) {
+                        logger.debug("   WHOLE {} too short for {}", glyph, shape);
+                        continue; // Two digits, one above the other, are as high as the staff
+                    }
+
                     if (isNineTaken(shape, glyph)) {
                         logger.debug("   WHOLE {} is not {}", glyph, shape);
                         continue; // There is no whole shape for 9/8, the pair will be used
@@ -1046,6 +1200,18 @@ public class HeaderTimeBuilder
                             Shape.TIME_SIX,
                             glyph.getBuffer(),
                             glyph.getHeight() / 2) == Shape.TIME_NINE);
+        }
+
+        /**
+         * Report whether the provided glyph extends from the top line to the bottom line.
+         *
+         * @param glyph the glyph to check
+         * @return true if so
+         */
+        private boolean isStaffHigh (Glyph glyph)
+        {
+            return isDigitPlace(NUM, pitchOf(glyph, TOP), 0)
+                    && isDigitPlace(DEN, 0, pitchOf(glyph, BOTTOM));
         }
 
         /**
