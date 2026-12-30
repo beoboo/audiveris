@@ -137,6 +137,9 @@ public class MeasureRhythm
     /** True to make sure that the time of a slot is later than the time of the previous slot. */
     private final boolean strictOrder;
 
+    /** True to let voices go on past the end of the measure, for chords that would get no time. */
+    private final boolean pastEnd;
+
     /** Chords moved to the start of the measure, under a measure-long chord. */
     private final Set<AbstractChordInter> movedChords = new LinkedHashSet<>();
 
@@ -171,7 +174,7 @@ public class MeasureRhythm
     public MeasureRhythm (Measure measure,
                           boolean implicitTuplets)
     {
-        this(measure, implicitTuplets, 0, false, false, false);
+        this(measure, implicitTuplets, 0, false, false, false, false);
     }
 
     /**
@@ -187,13 +190,16 @@ public class MeasureRhythm
      *                        chord
      * @param strictOrder     true to make sure that the time of a slot is later than the time of
      *                        the previous slot
+     * @param pastEnd         true to let voices go on past the end of the measure, for chords that
+     *                        would get no time
      */
     private MeasureRhythm (Measure measure,
                            boolean implicitTuplets,
                            int beamTuplets,
                            boolean guessTimes,
                            boolean heldStart,
-                           boolean strictOrder)
+                           boolean strictOrder,
+                           boolean pastEnd)
     {
         this.measure = measure;
         this.implicitTuplets = implicitTuplets;
@@ -201,6 +207,7 @@ public class MeasureRhythm
         this.guessTimes = guessTimes;
         this.heldStart = heldStart;
         this.strictOrder = strictOrder;
+        this.pastEnd = pastEnd;
 
         final Part part = measure.getPart();
         final Sheet sheet = measure.getStack().getSystem().getSheet();
@@ -626,6 +633,41 @@ public class MeasureRhythm
         return durations.stream().allMatch(d -> d.compareTo(expected) >= 0);
     }
 
+    //---------//
+    // mayGoOn //
+    //---------//
+    /**
+     * Tell whether a voice may go on with a slot, even past the end of the measure.
+     * <p>
+     * This is not possible for a voice that starts with a measure-long chord: the chords that
+     * follow are to be played under it, perhaps after a rest that was not recognized.
+     * <p>
+     * The slot must keep its place between the previous slot and the next one.
+     *
+     * @param lastTime     time offset of the last chord of the voice
+     * @param lastEnd      end time of the last chord of the voice
+     * @param previousTime time offset of the slot before the one at hand, null if not known
+     * @param nextTime     time offset of the slot after the one at hand, null if not known
+     * @param expected     expected duration of the measure, perhaps null
+     * @return true if so
+     */
+    static boolean mayGoOn (Rational lastTime,
+                            Rational lastEnd,
+                            Rational previousTime,
+                            Rational nextTime,
+                            Rational expected)
+    {
+        if ((previousTime != null) && (lastEnd.compareTo(previousTime) <= 0)) {
+            return false; // Two successive slots cannot have the same time
+        }
+
+        if ((nextTime != null) && (lastEnd.compareTo(nextTime) > 0)) {
+            return false; // Some later chords come before the end of this voice
+        }
+
+        return (expected == null) || (lastEnd.compareTo(expected) < 0) || !lastTime.equals(ZERO);
+    }
+
     //----------------//
     // mergeHeldStart //
     //----------------//
@@ -838,11 +880,14 @@ public class MeasureRhythm
      * @param measure    the measure to process
      * @param minSize    minimum number of chords in a beam group taken as a tuplet
      * @param guessTimes true to guess a time offset for a chord that would get none
+     * @param pastEnd    true to let voices go on past the end of the measure, once they have
+     *                   exactly filled it
      * @return the quality of this reading, or null if it does not make sense
      */
     static Quality processWithBeamTuplets (Measure measure,
                                            int minSize,
-                                           boolean guessTimes)
+                                           boolean guessTimes,
+                                           boolean pastEnd)
     {
         final Rational expected = measure.getStack().getExpectedDuration();
 
@@ -856,7 +901,8 @@ public class MeasureRhythm
                 minSize,
                 guessTimes,
                 false,
-                false);
+                false,
+                pastEnd);
         final boolean ok = rhythm.process();
         final List<TupletInter> tuplets = rhythm.getImplicitTuplets();
 
@@ -868,7 +914,10 @@ public class MeasureRhythm
             for (AbstractChordInter ch : tuplet.getChords()) {
                 final Voice voice = ch.getVoice();
 
-                if ((voice == null) || !expected.equals(voice.getLastChord().getEndTime())) {
+                if ((voice == null) || (pastEnd //
+                        ? voice.getChords().stream().noneMatch(
+                                c -> expected.equals(c.getEndTime()))
+                        : !expected.equals(voice.getLastChord().getEndTime()))) {
                     return null;
                 }
             }
@@ -885,11 +934,21 @@ public class MeasureRhythm
      * guessed one.
      *
      * @param measure the measure to process
+     * @param pastEnd true to let voices go on past the end of the measure
      * @return the quality of this reading
      */
-    static Quality processWithGuess (Measure measure)
+    static Quality processWithGuess (Measure measure,
+                                     boolean pastEnd)
     {
-        final boolean ok = new MeasureRhythm(measure, false, 0, true, false, false).process();
+        final MeasureRhythm rhythm = new MeasureRhythm(
+                measure,
+                false,
+                0,
+                true,
+                false,
+                false,
+                pastEnd);
+        final boolean ok = rhythm.process();
 
         return Quality.of(measure, ok);
     }
@@ -921,6 +980,7 @@ public class MeasureRhythm
                 beamTuplets ? 3 : 0,
                 false,
                 true,
+                false,
                 false);
 
         return rhythm.process() && !rhythm.movedChords.isEmpty() //
@@ -954,7 +1014,7 @@ public class MeasureRhythm
         final Map<AbstractChordInter, Rational> plain = new LinkedHashMap<>();
         measure.getStandardChords().forEach(ch -> plain.put(ch, ch.getTimeOffset()));
 
-        if (!new MeasureRhythm(measure, false, 0, false, false, true).process()) {
+        if (!new MeasureRhythm(measure, false, 0, false, false, true, false).process()) {
             return false;
         }
 
@@ -1186,13 +1246,15 @@ public class MeasureRhythm
     /**
      * How good a reading of a measure is.
      *
-     * @param ok       true if the measure is correct
-     * @param unplaced number of chords with no voice or no time offset
-     * @param excess   the longest time by which a voice exceeds the measure, or zero.
-     *                 With no expected duration, it is the longest voice
+     * @param ok        true if the measure is correct
+     * @param unplaced  number of chords with no voice or no time offset
+     * @param lostNotes number of these chords that are not rests
+     * @param excess    the longest time by which a voice exceeds the measure, or zero.
+     *                  With no expected duration, it is the longest voice
      */
     record Quality(boolean ok,
                    int unplaced,
+                   int lostNotes,
                    Rational excess)
     {
         /**
@@ -1207,11 +1269,16 @@ public class MeasureRhythm
         {
             final Rational expected = measure.getStack().getExpectedDuration();
             int unplaced = 0;
+            int lostNotes = 0;
             Rational excess = Rational.ZERO;
 
             for (AbstractChordInter ch : measure.getStandardChords()) {
                 if ((ch.getVoice() == null) || (ch.getTimeOffset() == null)) {
                     unplaced++;
+
+                    if (!ch.isRest()) {
+                        lostNotes++;
+                    }
                 } else if (!ch.isMeasureRest()) {
                     final Rational end = ch.getEndTime();
                     final Rational over = (expected != null) ? end.minus(expected) : end;
@@ -1222,7 +1289,7 @@ public class MeasureRhythm
                 }
             }
 
-            return new Quality(ok, unplaced, excess);
+            return new Quality(ok, unplaced, lostNotes, excess);
         }
 
         /**
@@ -1267,6 +1334,9 @@ public class MeasureRhythm
 
         // Current mapping
         private Mapping mapping;
+
+        // True when voices may go on past the end of the measure
+        private boolean beyond;
 
         public SlotMapper (CompoundSlot slot)
         {
@@ -1643,6 +1713,42 @@ public class MeasureRhythm
             return siblings;
         }
 
+        //-------------//
+        // getNextTime //
+        //-------------//
+        /**
+         * Report the time offset already known in the closest next slot which has one, because it
+         * is grouped with a previous slot.
+         * <p>
+         * A time which is earlier than the previous slot makes no sense, it is not reported.
+         *
+         * @return the next slot time, null if there is none
+         */
+        private Rational getNextTime ()
+        {
+            final Rational previousTime = getPreviousTime();
+
+            for (CompoundSlot next : slots.subList(slots.indexOf(slot) + 1, slots.size())) {
+                Rational first = null;
+
+                for (AbstractChordInter ch : next.getChords()) {
+                    final Rational time = ch.getTimeOffset();
+
+                    if ((time != null) && !ch.isMeasureRest() //
+                            && ((first == null) || (time.compareTo(first) < 0))) {
+                        first = time;
+                    }
+                }
+
+                if (first != null) {
+                    return ((previousTime == null) || (first.compareTo(previousTime) >= 0)) ? first
+                            : null;
+                }
+            }
+
+            return null;
+        }
+
         //-----------------//
         // getPreviousTime //
         //-----------------//
@@ -1799,6 +1905,16 @@ public class MeasureRhythm
                 return ok;
             }
 
+            if (pastEnd) {
+                // Map the rookies left to the voices that already fill the measure
+                beyond = true;
+                mapRookies();
+
+                if (rookies.isEmpty()) {
+                    return ok;
+                }
+            }
+
             // Create a brand new voice for each rookie left
             createNewVoices();
 
@@ -1880,7 +1996,7 @@ public class MeasureRhythm
                                 return; // Computing cannot continue
                             }
 
-                            if (measureDuration != null) {
+                            if ((measureDuration != null) && !beyond) {
                                 final Rational chEnd = actEnd.plus(ch.getDuration());
                                 if (chEnd.compareTo(measureDuration) > 0) {
                                     logger.debug("Too late ending for {} plus {}", act, ch);
@@ -2044,11 +2160,22 @@ public class MeasureRhythm
                 }
             }
 
-            return MeasureRhythm.guessTime(
+            final Rational time = MeasureRhythm.guessTime(
                     prevTime,
                     ends,
                     ch.getDuration(),
                     measure.getStack().getExpectedDuration());
+
+            if (pastEnd) {
+                final Rational nextTime = getNextTime();
+
+                if ((nextTime != null) && (nextTime.compareTo(prevTime) >= 0) //
+                        && (nextTime.compareTo(time) < 0)) {
+                    return nextTime;
+                }
+            }
+
+            return time;
         }
 
         //-----------------------//
@@ -2162,7 +2289,16 @@ public class MeasureRhythm
                 final AbstractChordInter lastChord = voice.getLastChord();
 
                 // Make sure there is some time left after lastChord end
-                if (measureDuration != null) {
+                if (beyond) {
+                    if ((lastChord.getTimeOffset() == null) || !mayGoOn(
+                            lastChord.getTimeOffset(),
+                            lastChord.getEndTime(),
+                            getPreviousTime(),
+                            getNextTime(),
+                            measureDuration)) {
+                        continue;
+                    }
+                } else if (measureDuration != null) {
                     final Rational lastChordEnd = lastChord.getEndTime();
 
                     if ((lastChordEnd != null) && lastChordEnd.compareTo(measureDuration) >= 0) {

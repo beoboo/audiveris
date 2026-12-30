@@ -345,7 +345,7 @@ public class StackRhythm
 
         // Beam groups that look like tuplets?
         final Quality plain = Quality.of(measure, false);
-        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure, 3, false);
+        final Quality beamed = MeasureRhythm.processWithBeamTuplets(measure, 3, false, false);
 
         if ((beamed != null) && beamed.ok()) {
             logger.debug("{} read with beam groups as tuplets", measure);
@@ -354,7 +354,7 @@ public class StackRhythm
         }
 
         // Perhaps except the groups of 3 chords, which make a plain group of 4 with a rest
-        final Quality longBeamed = MeasureRhythm.processWithBeamTuplets(measure, 6, false);
+        final Quality longBeamed = MeasureRhythm.processWithBeamTuplets(measure, 6, false, false);
 
         if ((longBeamed != null) && longBeamed.ok()) {
             logger.debug("{} read with long beam groups as tuplets", measure);
@@ -386,19 +386,33 @@ public class StackRhythm
         final boolean useBeams = (beamed != null) && beamed.isBetterThan(plain);
         final Quality best = useBeams ? beamed : plain;
 
-        // A chord with no time offset is not exported, and neither are the chords that follow it.
-        // So guess its time, unless this makes the measure longer.
-        if (best.unplaced() > 0) {
-            final Quality guessed = processAgain(measure, useBeams, true);
+        if (best.unplaced() == 0) {
+            processAgain(measure, useBeams, false, false);
 
-            if ((guessed != null) && guessed.isBetterThan(best)) {
-                logger.debug("{} guessed times: {} vs {}", measure, guessed, best);
+            return false;
+        }
+
+        // A chord with no time offset is not exported, and neither are the chords that follow it.
+        // So guess its time, if this does not make the measure longer.
+        final Quality guessed = processAgain(measure, useBeams, true, false);
+        final boolean useGuess = (guessed != null) && guessed.isBetterThan(best);
+        final int lostNotes = useGuess ? guessed.lostNotes() : best.lostNotes();
+
+        // Otherwise, let the voices go on past the end of the measure, but only to save notes.
+        // The measure gets too long, but this is what is read.
+        if (lostNotes > 0) {
+            final Quality longer = processAgain(measure, useBeams, true, true);
+
+            if ((longer != null) && (longer.lostNotes() < lostNotes)) {
+                logger.debug("{} past the end: {} vs {}", measure, longer, best);
 
                 return false;
             }
         }
 
-        processAgain(measure, useBeams, false);
+        if (!useGuess || (lostNotes > 0)) {
+            processAgain(measure, useBeams, useGuess, false);
+        }
 
         return false;
     }
@@ -412,18 +426,20 @@ public class StackRhythm
      * @param measure    the measure to process
      * @param useBeams   true to take as tuplets the beam groups that look like tuplets
      * @param guessTimes true to guess a time offset for a chord that would get none
+     * @param pastEnd    true to let voices go on past the end of the measure
      * @return the quality of the reading, perhaps null
      */
     private static Quality processAgain (Measure measure,
                                          boolean useBeams,
-                                         boolean guessTimes)
+                                         boolean guessTimes,
+                                         boolean pastEnd)
     {
         if (useBeams) {
-            return MeasureRhythm.processWithBeamTuplets(measure, 3, guessTimes);
+            return MeasureRhythm.processWithBeamTuplets(measure, 3, guessTimes, pastEnd);
         }
 
         if (guessTimes) {
-            return MeasureRhythm.processWithGuess(measure);
+            return MeasureRhythm.processWithGuess(measure, pastEnd);
         }
 
         return Quality.of(measure, new MeasureRhythm(measure, false).process());

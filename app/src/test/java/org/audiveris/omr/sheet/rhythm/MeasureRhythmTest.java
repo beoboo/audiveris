@@ -48,8 +48,8 @@ public class MeasureRhythmTest
     @Test
     public void testIsBetterThan_correct ()
     {
-        final Quality correct = new Quality(true, 0, NONE);
-        final Quality wrong = new Quality(false, 0, EIGHTH);
+        final Quality correct = new Quality(true, 0, 0, NONE);
+        final Quality wrong = new Quality(false, 0, 0, EIGHTH);
         assertTrue(correct.isBetterThan(wrong));
         assertFalse(wrong.isBetterThan(correct));
     }
@@ -58,19 +58,19 @@ public class MeasureRhythmTest
     @Test
     public void testIsBetterThan_onOneCriterion ()
     {
-        final Quality ref = new Quality(false, 3, EIGHTH);
-        assertTrue(new Quality(false, 1, EIGHTH).isBetterThan(ref));
-        assertTrue(new Quality(false, 3, NONE).isBetterThan(ref));
+        final Quality ref = new Quality(false, 3, 3, EIGHTH);
+        assertTrue(new Quality(false, 1, 1, EIGHTH).isBetterThan(ref));
+        assertTrue(new Quality(false, 3, 3, NONE).isBetterThan(ref));
     }
 
     /** Neither the same quality nor a mixed result is better. */
     @Test
     public void testIsBetterThan_sameOrMixed ()
     {
-        final Quality ref = new Quality(false, 3, EIGHTH);
-        assertFalse(new Quality(false, 3, EIGHTH).isBetterThan(ref));
-        assertFalse(new Quality(false, 4, NONE).isBetterThan(ref));
-        assertFalse(new Quality(false, 1, new Rational(1, 4)).isBetterThan(ref));
+        final Quality ref = new Quality(false, 3, 3, EIGHTH);
+        assertFalse(new Quality(false, 3, 3, EIGHTH).isBetterThan(ref));
+        assertFalse(new Quality(false, 4, 4, NONE).isBetterThan(ref));
+        assertFalse(new Quality(false, 1, 1, new Rational(1, 4)).isBetterThan(ref));
     }
 
     /** A whole note printed just before the notes that move under it, in 4/4. */
@@ -166,5 +166,37 @@ public class MeasureRhythmTest
         assertEquals(
                 Rational.ONE,
                 MeasureRhythm.guessTime(Rational.ZERO, List.of(Rational.ONE), EIGHTH, null));
+    }
+
+    /** A voice that fills the measure goes on with the chords printed after it. */
+    @Test
+    public void testMayGoOn ()
+    {
+        final Rational last = new Rational(3, 4);
+        assertTrue(MeasureRhythm.mayGoOn(last, Rational.ONE, last, null, Rational.ONE));
+        assertTrue(MeasureRhythm.mayGoOn(last, Rational.ONE, null, null, Rational.ONE));
+        final Rational end = new Rational(5, 4);
+        assertTrue(MeasureRhythm.mayGoOn(Rational.ONE, end, Rational.ONE, null, Rational.ONE));
+    }
+
+    /** The chords that follow a measure-long chord are played under it. */
+    @Test
+    public void testMayGoOn_measureLong ()
+    {
+        final Rational zero = Rational.ZERO;
+        assertFalse(MeasureRhythm.mayGoOn(zero, Rational.ONE, zero, null, Rational.ONE));
+        assertTrue(MeasureRhythm.mayGoOn(zero, EIGHTH, zero, null, Rational.ONE));
+        assertTrue(MeasureRhythm.mayGoOn(zero, Rational.ONE, zero, null, null));
+    }
+
+    /** The previous slot is already as late, or a next one comes earlier. */
+    @Test
+    public void testMayGoOn_order ()
+    {
+        final Rational last = new Rational(3, 4);
+        final Rational next = new Rational(7, 8);
+        assertFalse(MeasureRhythm.mayGoOn(last, Rational.ONE, Rational.ONE, null, Rational.ONE));
+        assertFalse(MeasureRhythm.mayGoOn(last, Rational.ONE, last, next, Rational.ONE));
+        assertTrue(MeasureRhythm.mayGoOn(last, next, last, next, Rational.ONE));
     }
 }
