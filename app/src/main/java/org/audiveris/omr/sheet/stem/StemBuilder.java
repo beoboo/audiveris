@@ -227,7 +227,7 @@ public class StemBuilder
 
         final StemInter stemInter = retriever.getStemInter(stemGlyph);
 
-        if (stemInter != null) {
+        if ((stemInter != null) && !stemInter.isRemoved()) {
             return stemInter;
         }
 
@@ -971,6 +971,11 @@ public class StemBuilder
 
         filterUnaligned(chunks);
 
+        if (startLinker instanceof CLinker cLinker) {
+            // A finger number or an accent beyond the stem is not a part of it
+            chunks.removeIf(chunk -> retriever.isPieceOfSign(chunk, cLinker.getHead()));
+        }
+
         final Glyph stump = startLinker.getStump();
         if (stump != null) {
             chunks.remove(stump);
@@ -1140,6 +1145,13 @@ public class StemBuilder
                     new HalfLinkerItem(
                             startLinker,
                             (startGlyph != null) ? getContrib(startBox) : 0));
+
+            if (startLinker instanceof CLinker cLinker) {
+                seeds.removeIf(
+                        seed -> (seed != startGlyph) && retriever.isPieceOfSign(
+                                seed,
+                                cLinker.getHead()));
+            }
 
             // Include filtered seeds and stumps
             items.addAll(filter(startBox, seeds, targetLinkers));

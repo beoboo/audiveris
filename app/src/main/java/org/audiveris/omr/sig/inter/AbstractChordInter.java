@@ -21,6 +21,8 @@
 // </editor-fold>
 package org.audiveris.omr.sig.inter;
 
+import org.audiveris.omr.constant.Constant;
+import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
@@ -78,6 +80,8 @@ public abstract class AbstractChordInter
         implements InterEnsemble
 {
     //~ Static fields/initializers -----------------------------------------------------------------
+
+    private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(AbstractChordInter.class);
 
@@ -298,6 +302,11 @@ public abstract class AbstractChordInter
             double std = pop.getStandardDeviation();
             dotsNumber = (int) Math.rint(val);
 
+            if ((val == 0.5) && (notes.size() == 2) && hasStrongDot(notes)) {
+                // A missed dot is more likely than a clear one printed for no reason
+                dotsNumber = 1;
+            }
+
             if (std != 0) {
                 logger.debug("Inconsistent dots in {}, assumed {}", this, dotsNumber);
 
@@ -327,6 +336,29 @@ public abstract class AbstractChordInter
         if (isVip()) {
             logger.info("VIP {} counted dots: {}", this, dotsNumber);
         }
+    }
+
+    //--------------//
+    // hasStrongDot //
+    //--------------//
+    /**
+     * Tell whether at least one of the notes has a clearly recognized augmentation dot.
+     *
+     * @param notes the notes to check
+     * @return true if so
+     */
+    private boolean hasStrongDot (List<Inter> notes)
+    {
+        for (Inter note : notes) {
+            for (Relation rel : sig.getRelations(note, AugmentationRelation.class)) {
+                if (sig.getOppositeInter(note, rel).getGrade() >= constants.minStrongDotGrade
+                        .getValue()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     //--------------//
@@ -1494,5 +1526,18 @@ public abstract class AbstractChordInter
         }
 
         return bestChord;
+    }
+
+    //~ Inner Classes ------------------------------------------------------------------------------
+
+    //-----------//
+    // Constants //
+    //-----------//
+    private static class Constants
+            extends ConstantSet
+    {
+        private final Constant.Ratio minStrongDotGrade = new Constant.Ratio(
+                0.7,
+                "Minimum intrinsic grade of a dot for being valid with no dot on the other head");
     }
 }

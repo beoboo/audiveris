@@ -3605,7 +3605,11 @@ public class PartwiseBuilder
                     scorePartwise.getIdentification().getCreator().add(typedText);
                 }
 
-                case UnknownRole -> {}
+                case UnknownRole -> {
+                    if (TextRole.isFingerNumbers(sentence.getValue())) {
+                        return; // Some finger numbers, which make no sense out of the staves
+                    }
+                }
 
                 default -> {
                     // LyricItem, Direction, Metronome, ChordName are handled through related Note

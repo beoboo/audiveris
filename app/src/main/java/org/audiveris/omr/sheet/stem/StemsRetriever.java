@@ -29,6 +29,7 @@ import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.Glyphs;
 import org.audiveris.omr.glyph.Grades;
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.ShapeSet;
 import org.audiveris.omr.image.PixelSource;
 import org.audiveris.omr.math.AreaUtil;
@@ -78,15 +79,20 @@ import java.awt.geom.Area;
 import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.TreeMap;
 
 /**
@@ -196,6 +202,9 @@ public class StemsRetriever
 
     /** Areas forbidden to stem candidates. */
     private final List<Area> noStemAreas;
+
+    /** Bounds of the sign each glyph is a piece of, empty if none. */
+    private final HashMap<Glyph, Rectangle> signPieces = new HashMap<>();
 
     /** For stem validation. */
     private StemChecker stemChecker;
@@ -513,6 +522,23 @@ public class StemsRetriever
         return systemStems.get(glyph);
     }
 
+    //------------------//
+    // replaceStemInter //
+    //------------------//
+    /**
+     * Use another stem for the glyph of a stem which is about to be removed.
+     *
+     * @param oldStem the stem to be removed
+     * @param newStem the stem to be used instead
+     */
+    void replaceStemInter (StemInter oldStem,
+                           StemInter newStem)
+    {
+        if (oldStem.getGlyph() != null) {
+            systemStems.put(oldStem.getGlyph(), newStem);
+        }
+    }
+
     /**
      * @return the system
      */
@@ -632,8 +658,216 @@ public class StemsRetriever
         watch.start("Heads inspection");
         for (Inter h : systemHeads) {
             HeadInter head = (HeadInter) h;
-            head.getLinker().inspectCLinkers(); // -> 1 VLinker if beam hit (+ other heads)
+            // -> 1 VLinker if beam hit (+ other heads)
+            head.getLinker().inspectCLinkers(system.getSheet().getStub().getProfile());
         }
+    }
+
+    //---------------//
+    // isPieceOfSign //
+    //---------------//
+    /**
+     * Tell whether the glyph is a piece of a small isolated sign, such as a finger number or an
+     * accent, which is wider than a stem and shorter than a stem with its flag.
+     * <p>
+     * In a poor print, a stem may be cut into several pieces. They are not wider than a stem,
+     * except for the bits of staff lines they cross, for the flag at the end of the stem and for
+     * the heads.
+     *
+     * @param glyph the glyph to check
+     * @param start the head the stem is searched from
+     * @return true if so
+     */
+    boolean isPieceOfSign (Glyph glyph,
+                           HeadInter start)
+    {
+        final Rectangle sign = signPieces.computeIfAbsent(glyph, this::getSignBox);
+
+        if (sign.isEmpty()) {
+            return false;
+        }
+
+        // A poor hollow head may well be a finger number, such as 0, 6 or 8
+        if ((start.getShape() == Shape.NOTEHEAD_BLACK) && sign.contains(start.getCenter())) {
+            return false;
+        }
+
+        final double minGrade = constants.minCutStemHeadGrade.getValue();
+
+        for (Inter inter : systemHeads) {
+            if (sign.contains(inter.getCenter()) && (inter.getGrade() >= minGrade)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //------------//
+    // getSignBox //
+    //------------//
+    /**
+     * Report the bounds of the small isolated sign the glyph is a piece of.
+     *
+     * @param glyph the glyph to check
+     * @return the bounds of the sign, empty if there is no such sign
+     */
+    private Rectangle getSignBox (Glyph glyph)
+    {
+        final Picture picture = system.getSheet().getPicture();
+        final Rectangle box = glyph.getBounds();
+        final Rectangle ink = isolatedInk(
+                picture.getSource(Picture.SourceKey.BINARY),
+                box,
+                scale.toPixels(constants.maxSignWidth),
+                scale.toPixels(constants.maxSignHeight));
+
+        if (ink == null) {
+            return new Rectangle();
+        }
+
+        final List<Point> points = new ArrayList<>();
+        final Rectangle sign = connectedInk(
+                picture.getSource(Picture.SourceKey.NO_STAFF),
+                ink,
+                box,
+                ink.width,
+                ink.height,
+                points::add);
+
+        return ((sign != null) && (sign.width >= scale.toPixels(constants.minSignWidth)) //
+                && !isFlagLike(sign, points, box, scale.toPixels(constants.minFlagWidth))) ? sign
+                        : new Rectangle();
+    }
+
+    //------------//
+    // isFlagLike //
+    //------------//
+    /**
+     * Tell whether the vertical piece stands on the left border of its ink, as a stem does with its
+     * flag.
+     * <p>
+     * This is also the case for the left side of a finger number such as 5, 6 or 8, but its right
+     * side goes from top to bottom, while a flag goes away from one end of the stem. And the left
+     * side of an accent is not as high as the accent.
+     *
+     * @param ink      bounds of the whole ink
+     * @param points   the points of the whole ink
+     * @param piece    bounds of the vertical piece
+     * @param minWidth minimum width of a flag
+     * @return true if so
+     */
+    static boolean isFlagLike (Rectangle ink,
+                               Collection<Point> points,
+                               Rectangle piece,
+                               int minWidth)
+    {
+        final int left = piece.x - ink.x;
+        final int right = (ink.x + ink.width) - (piece.x + piece.width);
+
+        if ((left > 1) || (right < minWidth) || (piece.height < (ink.height * constants.minFlagStem
+                .getValue()))) {
+            return false;
+        }
+
+        // Vertical extent of the right third
+        int top = Integer.MAX_VALUE;
+        int bottom = Integer.MIN_VALUE;
+
+        for (Point p : points) {
+            if ((3 * (p.x - ink.x)) >= (2 * ink.width)) {
+                top = Math.min(top, p.y);
+                bottom = Math.max(bottom, p.y);
+            }
+        }
+
+        return (bottom - top + 1) <= (ink.height * constants.maxFlagExtent.getValue());
+    }
+
+    //-------------//
+    // isolatedInk //
+    //-------------//
+    /**
+     * Report the bounds of the connected ink found in the provided box.
+     *
+     * @param source    the binary image
+     * @param box       where to start from
+     * @param maxWidth  maximum width of the connected ink
+     * @param maxHeight maximum height of the connected ink
+     * @return the bounds of the connected ink, or null if larger than the maximum values
+     */
+    static Rectangle isolatedInk (ByteProcessor source,
+                                  Rectangle box,
+                                  int maxWidth,
+                                  int maxHeight)
+    {
+        final Rectangle image = new Rectangle(0, 0, source.getWidth(), source.getHeight());
+
+        return connectedInk(source, image, box, maxWidth, maxHeight, p -> {});
+    }
+
+    //--------------//
+    // connectedInk //
+    //--------------//
+    /**
+     * Report the bounds of the connected ink found in the provided box.
+     *
+     * @param source    the binary image
+     * @param limits    where to look at
+     * @param box       where to start from
+     * @param maxWidth  maximum width of the connected ink
+     * @param maxHeight maximum height of the connected ink
+     * @param consumer  called on each point of the connected ink
+     * @return the bounds of the connected ink, or null if larger than the maximum values
+     */
+    static Rectangle connectedInk (ByteProcessor source,
+                                   Rectangle limits,
+                                   Rectangle box,
+                                   int maxWidth,
+                                   int maxHeight,
+                                   Consumer<Point> consumer)
+    {
+        final Deque<Point> todo = new ArrayDeque<>();
+        final Set<Point> seen = new HashSet<>();
+        final Rectangle image = limits.intersection(
+                new Rectangle(0, 0, source.getWidth(), source.getHeight()));
+
+        for (int y = box.y; y < (box.y + box.height); y++) {
+            for (int x = box.x; x < (box.x + box.width); x++) {
+                final Point p = new Point(x, y);
+
+                if (image.contains(p) && (source.get(x, y) == PixelSource.FOREGROUND)) {
+                    todo.add(p);
+                    seen.add(p);
+                }
+            }
+        }
+
+        Rectangle ink = null;
+
+        while (!todo.isEmpty()) {
+            final Point p = todo.remove();
+            final Rectangle pixel = new Rectangle(p.x, p.y, 1, 1);
+            consumer.accept(p);
+            ink = (ink == null) ? pixel : ink.union(pixel);
+
+            if ((ink.width > maxWidth) || (ink.height > maxHeight)) {
+                return null;
+            }
+
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    final Point q = new Point(p.x + dx, p.y + dy);
+
+                    if (image.contains(q) && (source.get(q.x, q.y) == PixelSource.FOREGROUND)
+                            && seen.add(q)) {
+                        todo.add(q);
+                    }
+                }
+            }
+        }
+
+        return ink;
     }
 
     //----------------//
@@ -721,6 +955,13 @@ public class StemsRetriever
         for (HeadInter head : unlinkedHeads) {
             head.getLinker().linkSides(Profiles.STRICT, system.getProfile(), undefs, true);
         }
+
+        watch.start("Heads linking phase 3");
+        final List<HeadInter> heads = new ArrayList<>();
+        systemHeads.forEach(h -> heads.add((HeadInter) h));
+        Collections.sort(systemHeads, Inters.byAbscissa); // Needed to look up heads around a head
+        new StemRepairer(this).process(heads);
+        Collections.sort(systemHeads, Inters.byReverseGrade);
     }
 
     //---------//
@@ -1077,6 +1318,34 @@ public class StemsRetriever
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");
+
+        private final Scale.Fraction minSignWidth = new Scale.Fraction(
+                0.45,
+                "Minimum width of an isolated sign (wider than a stem)");
+
+        private final Scale.Fraction minFlagWidth = new Scale.Fraction(
+                0.25,
+                "Minimum width of a flag, on the right side of its stem");
+
+        private final Constant.Ratio minFlagStem = new Constant.Ratio(
+                0.7,
+                "Minimum height of the piece of stem, with respect to stem and flag");
+
+        private final Constant.Ratio maxFlagExtent = new Constant.Ratio(
+                0.8,
+                "Maximum height of the right side of a flag, with respect to stem and flag");
+
+        private final Scale.Fraction maxSignWidth = new Scale.Fraction(
+                1.15,
+                "Maximum width of an isolated sign (narrower than a head)");
+
+        private final Scale.Fraction maxSignHeight = new Scale.Fraction(
+                1.6,
+                "Maximum height of an isolated sign (shorter than a stem with its flag)");
+
+        private final Scale.Fraction maxCutStemTailLg = new Scale.Fraction(
+                4.75,
+                "Maximum tail length when adding a last piece to a stem already long enough");
 
         private final Constant.Ratio minCutStemHeadGrade = new Constant.Ratio(
                 0.4,
@@ -1451,6 +1720,8 @@ public class StemsRetriever
 
         final double minCutStemHeadGrade;
 
+        final int maxCutStemTailLg;
+
         final int minStemTailLg;
 
         final int bestStemTailLg;
@@ -1519,6 +1790,7 @@ public class StemsRetriever
             minChunkWeight = scale.getStemThickness(); // Not too stupid...
 
             minCutStemHeadGrade = constants.minCutStemHeadGrade.getValue();
+            maxCutStemTailLg = scale.toPixels(constants.maxCutStemTailLg);
             minStemTailLg = scale.toPixels(StemInter.minTailLength());
             bestStemTailLg = scale.toPixels(StemInter.bestTailLength());
 

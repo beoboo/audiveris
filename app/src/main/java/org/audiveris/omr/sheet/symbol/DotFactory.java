@@ -218,6 +218,18 @@ public class DotFactory
                     return false;
                 }
 
+                if (isBesideLedger(
+                        glyph.getBounds(),
+                        ledger.getBounds(),
+                        constants.minDxFromLedger.getValue() * staff.getSpecificInterline())) {
+                    // The dot of a head on ledger may be printed at the height of this ledger
+                    if (glyph.isVip()) {
+                        logger.info("VIP glyph#{} dot beside {}", glyph.getId(), ledger);
+                    }
+
+                    return true;
+                }
+
                 final double dy = Math.abs(center.getY() - ledger.getCenter2D().getY());
                 distance = dy / staff.getSpecificInterline();
             }
@@ -797,6 +809,24 @@ public class DotFactory
         return sorted;
     }
 
+    //----------------//
+    // isBesideLedger //
+    //----------------//
+    /**
+     * Report whether the dot stands clear of the ledger, on its right side.
+     *
+     * @param dot    bounds of the dot candidate
+     * @param ledger bounds of the ledger
+     * @param minDx  minimum horizontal distance
+     * @return true if so
+     */
+    static boolean isBesideLedger (Rectangle dot,
+                                   Rectangle ledger,
+                                   double minDx)
+    {
+        return (dot.x - (ledger.x + ledger.width)) >= minDx;
+    }
+
     //--------------//
     // isLedgerEdge //
     //--------------//
@@ -833,6 +863,10 @@ public class DotFactory
         private final Scale.Fraction minDyFromLine = new Scale.Fraction(
                 0.3,
                 "Minimum vertical distance between dot center and staff line/ledger");
+
+        private final Scale.Fraction minDxFromLedger = new Scale.Fraction(
+                0.25,
+                "Minimum horizontal distance for a dot at the height of a ledger");
 
         private final Scale.Fraction maxEdgeHeight = new Scale.Fraction(
                 0.45,

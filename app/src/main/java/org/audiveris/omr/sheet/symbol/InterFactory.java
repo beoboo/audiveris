@@ -381,7 +381,16 @@ public class InterFactory
             case SMALL_FLAG_DOWN:
             case SMALL_FLAG_SLASH:
             case SMALL_FLAG_SLASH_DOWN:
-                return AbstractFlagInter.createValidAdded(glyph, shape, grade, system, systemStems); // Glyph is checked
+                return AbstractFlagInter.createValidAdded( // Glyph is checked
+                        glyph,
+                        shape,
+                        FlagShape.improveGrade(
+                                glyph,
+                                shape,
+                                grade,
+                                system.getSheet().getScale().getInterline()),
+                        system,
+                        systemStems);
 
             // Rests
             case LONG_REST:

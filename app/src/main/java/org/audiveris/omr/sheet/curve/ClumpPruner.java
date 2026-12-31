@@ -137,6 +137,25 @@ public class ClumpPruner
      */
     public SlurInter prune (Set<Inter> clump)
     {
+        final SlurInter selected = prune(clump, false);
+
+        // Only if there is no head within the usual reach, look a bit farther
+        return (selected != null) ? selected : prune(clump, true);
+    }
+
+    //-------//
+    // prune //
+    //-------//
+    /**
+     * Process a clump of slur candidates, with the provided reach.
+     *
+     * @param clump   a bunch of competing slurs
+     * @param farther true to look a bit farther from the slur ends hidden by a staff line
+     * @return the best slur, if any
+     */
+    private SlurInter prune (Set<Inter> clump,
+                             boolean farther)
+    {
         // Compute lookup areas for each slur in clump
         // If we cannot compute areas for a slur, we simply discard the slur
         Map<Inter, Map<HorizontalSide, Area>> areas = new LinkedHashMap<>();
@@ -145,7 +164,7 @@ public class ClumpPruner
             SlurInter slur = (SlurInter) it.next();
 
             try {
-                areas.put(slur, slurLinker.defineAreaPair(slur));
+                areas.put(slur, slurLinker.defineAreaPair(slur, farther));
             } catch (Exception ignored) {
                 logger.debug("No lookup area for {} at {}", slur, slur.getBounds());
                 it.remove();

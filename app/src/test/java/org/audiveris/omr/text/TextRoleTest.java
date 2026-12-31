@@ -72,4 +72,17 @@ public class TextRoleTest
     {
         assertTrue(TextRole.isHeaderLine(true, 1100, PAGE_CENTER, 1110, MAX_DX));
     }
+
+    /** Finger numbers are digits up to 5, with no punctuation. */
+    @Test
+    public void testIsFingerNumbers ()
+    {
+        assertTrue(TextRole.isFingerNumbers("4"));
+        assertTrue(TextRole.isFingerNumbers("1 1"));
+        assertTrue(TextRole.isFingerNumbers("41 15"));
+        assertFalse(TextRole.isFingerNumbers("1. 2."));
+        assertFalse(TextRole.isFingerNumbers("8"));
+        assertFalse(TextRole.isFingerNumbers("a 2"));
+        assertFalse(TextRole.isFingerNumbers(""));
+    }
 }

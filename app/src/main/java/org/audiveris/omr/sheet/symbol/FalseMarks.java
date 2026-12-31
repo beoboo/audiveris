@@ -23,6 +23,7 @@ package org.audiveris.omr.sheet.symbol;
 
 import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
+import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.sheet.Picture;
@@ -148,7 +149,11 @@ public class FalseMarks
                 if (inter instanceof DynamicsInter) {
                     final List<Blob> blobs = blobsAround(binary, box, 5 * il, il);
 
-                    if (isInWord(box, blobs, inter.getShape(), il)) {
+                    if ((inter.getShape() == Shape.DYNAMICS_P) //
+                            && (box.width < (il * constants.minPianoWidth.getValue()))
+                            && !isNarrowPiano(inter.getGlyph(), il)) {
+                        discard(inter, "too narrow");
+                    } else if (isInWord(box, blobs, inter.getShape(), il)) {
                         discard(inter, "letters of a word");
                     } else if (isDigitStack(box, blobs, il)) {
                         discard(inter, "digits");
@@ -197,7 +202,8 @@ public class FalseMarks
                 if (SpeckDots.isPiece(sheet, dot.getBounds(), interline(dot), usual)) {
                     discard(dot, "piece of a larger sign");
                 }
-            } else if (size < (usual * constants.minDotRatio.getValue())) {
+            } else if ((size < constants.minDotSize.getValue()) //
+                    || (size < (usual * constants.minDotRatio.getValue()))) {
                 discard(dot, "speck");
             }
         }
@@ -259,7 +265,7 @@ public class FalseMarks
 
             if (isDigitPiece(blobs, constants.maxPieceGap.getValue(), il) //
                     || isInDigit(box, blobs, chordBox(mark), il) //
-                    || isBrokenDigit(blobs, il)) {
+                    || isBrokenDigit(blobs, il) || isStroke(blobs, il)) {
                 return "piece of a digit";
             }
 
@@ -293,7 +299,18 @@ public class FalseMarks
     private String checkWedge (ArticulationInter mark,
                                int il)
     {
+        if (MarkShape.isMarcato(mark.getGlyph(), mark.getShape(), il)) {
+            return null; // Even if it touches a digit
+        }
+
         final Rectangle box = mark.getBounds();
+
+        if (((mark.getShape() == Shape.STACCATISSIMO) || (mark
+                .getShape() == Shape.STACCATISSIMO_BELOW)) //
+                && (box.width > (box.height * constants.maxWedgeFlatness.getValue()))) {
+            return "flat";
+        }
+
         final List<Blob> blobs = blobsAround(binary, box, 2 * il, 2 * il);
         final Blob main = blobOf(blobs);
 
@@ -1354,6 +1371,43 @@ public class FalseMarks
                 && (Math.abs(dot.getCenterY() - digit.getCenterY()) <= (digit.height / 10.0));
     }
 
+    //----------//
+    // isStroke //
+    //----------//
+    /**
+     * Tell whether a dot is higher than wide, and very close to another piece of ink.
+     * <p>
+     * This is a stroke of a worn digit, whose other strokes are not all printed.
+     *
+     * @param blobs the blobs around the dot
+     * @param il    interline value
+     * @return true if so
+     */
+    static boolean isStroke (List<Blob> blobs,
+                             int il)
+    {
+        final Blob dot = blobOf(blobs);
+
+        if ((dot == null) || dot.cut() //
+                || (dot.box().height < (dot.box().width * constants.minStrokeRatio.getValue()))) {
+            return false;
+        }
+
+        final double maxGap = il * constants.maxStrokeGap.getValue();
+
+        for (Blob blob : blobs) {
+            if ((blob != dot) && !blob.cut() //
+                    && (blob.ink() >= (il * il * constants.minPieceInk.getValue()))
+                    && (blob.box().height <= (il * constants.maxFullDigitHeight.getValue()))
+                    && (-xOverlap(dot.box(), blob.box()) <= maxGap)
+                    && (yOverlap(dot.box(), blob.box()) > 0)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     //--------------//
     // isDigitStack //
     //--------------//
@@ -1822,6 +1876,56 @@ public class FalseMarks
     {
     }
 
+    //---------------//
+    // isNarrowPiano //
+    //---------------//
+    /**
+     * Tell whether the glyph, which is narrower than a usual p sign, may be such a sign.
+     * <p>
+     * A true one is high and slanted, unlike a digit, a pedal star or the p of "Op.".
+     *
+     * @param glyph the glyph to check
+     * @param il    interline value
+     * @return true if so
+     */
+    static boolean isNarrowPiano (Glyph glyph,
+                                  int il)
+    {
+        if ((glyph == null) || (glyph.getHeight() < (il * constants.minNarrowPianoHeight
+                .getValue()))) {
+            return false;
+        }
+
+        final boolean[][] rows = MarkShape.getRows(glyph);
+        final int height = rows.length;
+        final double top = meanAbscissa(rows, 0, (4 * height) / 10);
+        final double bottom = meanAbscissa(rows, (7 * height) / 10, height);
+
+        return (top - bottom) >= (glyph.getWidth() * constants.minNarrowPianoSlant.getValue());
+    }
+
+    //--------------//
+    // meanAbscissa //
+    //--------------//
+    private static double meanAbscissa (boolean[][] rows,
+                                        int start,
+                                        int stop)
+    {
+        double sum = 0;
+        int count = 0;
+
+        for (int y = start; y < stop; y++) {
+            for (int x = 0; x < rows[y].length; x++) {
+                if (rows[y][x]) {
+                    sum += x;
+                    count++;
+                }
+            }
+        }
+
+        return (count == 0) ? 0 : (sum / count);
+    }
+
     //-----------//
     // Constants //
     //-----------//
@@ -1836,6 +1940,34 @@ public class FalseMarks
                 "dots",
                 5,
                 "Minimum number of dots needed to know their usual size");
+
+        private final Constant.Ratio minDotSize = new Constant.Ratio(
+                0.22,
+                "Minimum size (square root of area) of a staccato dot, in interlines");
+
+        private final Constant.Ratio minPianoWidth = new Constant.Ratio(
+                1.25,
+                "Minimum width of a p sign, in interlines");
+
+        private final Constant.Ratio minNarrowPianoHeight = new Constant.Ratio(
+                1.7,
+                "Minimum height of a narrow p sign, in interlines");
+
+        private final Constant.Ratio minNarrowPianoSlant = new Constant.Ratio(
+                0.3,
+                "Minimum shift between top and bottom of a narrow p sign, as a part of its width");
+
+        private final Constant.Ratio maxWedgeFlatness = new Constant.Ratio(
+                1.2,
+                "Maximum ratio width / height of a staccatissimo");
+
+        private final Constant.Ratio minStrokeRatio = new Constant.Ratio(
+                1.5,
+                "Minimum ratio height / width of a digit stroke taken for a dot");
+
+        private final Constant.Ratio maxStrokeGap = new Constant.Ratio(
+                0.3,
+                "Maximum horizontal gap between two strokes of a worn digit, in interlines");
 
         private final Constant.Ratio minDotRatio = new Constant.Ratio(
                 0.55,

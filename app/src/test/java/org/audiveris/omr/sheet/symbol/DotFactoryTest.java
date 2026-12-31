@@ -96,6 +96,18 @@ public class DotFactoryTest
         assertEquals(Arrays.asList(b, a, c), sorted(c, b, a));
     }
 
+    /** The dot of a head on ledger, printed at the height of the ledger but clear of it. */
+    @Test
+    public void testDotBesideLedger ()
+    {
+        final Rectangle ledger = new Rectangle(1325, 2966, 39, 6);
+
+        assertTrue(DotFactory.isBesideLedger(new Rectangle(1377, 2962, 8, 8), ledger, 4.75));
+        assertFalse(DotFactory.isBesideLedger(new Rectangle(1366, 2962, 8, 8), ledger, 4.75));
+        assertFalse(DotFactory.isBesideLedger(new Rectangle(1340, 2962, 8, 8), ledger, 4.75));
+        assertFalse(DotFactory.isBesideLedger(new Rectangle(1305, 2962, 8, 8), ledger, 4.75));
+    }
+
     /** The second dot of a double dot, at the same height, stays after the first one. */
     @Test
     public void testDoubleDot ()

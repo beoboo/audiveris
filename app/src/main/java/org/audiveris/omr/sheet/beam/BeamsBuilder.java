@@ -146,6 +146,9 @@ public class BeamsBuilder
     /** Spots already recognized as beams. */
     private final List<Glyph> assignedSpots = new ArrayList<>();
 
+    /** Hooks with a rough border, to be confirmed by a full beam next to them. */
+    private final List<RoughHook> roughHooks = new ArrayList<>();
+
     /** Remaining beam spots candidates, sorted by abscissa. */
     private List<Glyph> sortedBeamSpots;
 
@@ -257,6 +260,7 @@ public class BeamsBuilder
 
         // Create initial beams by checking spots individually
         createBeams();
+        confirmRoughHooks();
 
         // Then, extend beams as much as possible
         sortedBeamSpots.removeAll(assignedSpots);
@@ -617,6 +621,78 @@ public class BeamsBuilder
                 distImpact);
     }
 
+    //-------------------//
+    // confirmRoughHooks //
+    //-------------------//
+    /**
+     * Create the hooks with a rough border, or improve their grade, but only for those with a full
+     * beam next to them.
+     * <p>
+     * Without this beam, the hook could be just a bunch of ledgers.
+     */
+    private void confirmRoughHooks ()
+    {
+        final double minStep = params.minHookStep;
+        final double maxStep = params.maxHookStep;
+        final List<Inter> beams = sig.inters(BeamInter.class);
+
+        for (RoughHook rough : roughHooks) {
+            if (beams.stream().noneMatch(
+                    b -> isStep(rough.median, ((BeamInter) b).getMedian(), minStep, maxStep))) {
+                logger.debug("No beam next to rough hook {}", rough);
+                continue;
+            }
+
+            if (rough.hook != null) {
+                rough.hook.setGrade(rough.impacts.getGrade());
+                continue;
+            }
+
+            final BeamHookInter hook = new BeamHookInter(rough.impacts, rough.median, rough.height);
+            registerBeam(hook);
+
+            if (!assignedSpots.contains(rough.glyph)) {
+                assignedSpots.add(rough.glyph);
+            }
+
+            // Exclusion with the beam made of the same ink, if any
+            for (Inter beam : beams) {
+                if (isStep(rough.median, ((BeamInter) beam).getMedian(), 0, minStep)) {
+                    sig.insertExclusion(hook, beam, Exclusion.ExclusionCause.OVERLAP);
+                }
+            }
+        }
+    }
+
+    //--------//
+    // isStep //
+    //--------//
+    /**
+     * Tell whether the vertical distance between a hook and a beam is in the provided range.
+     *
+     * @param hook    median line of the hook
+     * @param beam    median line of the beam
+     * @param minStep minimum distance
+     * @param maxStep maximum distance
+     * @return true if so, false also when the hook center is not in the beam abscissa range
+     */
+    static boolean isStep (Line2D hook,
+                           Line2D beam,
+                           double minStep,
+                           double maxStep)
+    {
+        final double x = (hook.getX1() + hook.getX2()) / 2;
+        final double y = (hook.getY1() + hook.getY2()) / 2;
+
+        if ((x < beam.getX1()) || (x > beam.getX2())) {
+            return false;
+        }
+
+        final double dist = Math.abs(LineUtil.yAtX(beam, x) - y);
+
+        return (dist >= minStep) && (dist <= maxStep);
+    }
+
     //------------------//
     // createBeamInters //
     //------------------//
@@ -637,12 +713,20 @@ public class BeamsBuilder
 
         // First, retrieve top and bottom jitter
         final double distImpact;
+        final double hookDistImpact;
 
         try {
             final double topJitter = structure.computeJitter(lines.get(0), TOP);
             final double botJitter = structure.computeJitter(lines.get(lines.size() - 1), BOTTOM);
             final double meanJitter = 0.5 * (topJitter + botJitter);
             distImpact = 1 - (meanJitter / params.maxJitterRatio);
+
+            // The jitter is measured WRT the glyph width. On a hook, a mere half pixel, as found on
+            // any slanted border, would be too much. So we use a minimum width.
+            final double glyphWidth = structure.getWidth();
+            hookDistImpact = 1 - ((meanJitter * glyphWidth) / Math.max(
+                    glyphWidth,
+                    params.minJitterWidth) / params.maxJitterRatio);
         } catch (Exception ex) {
             logger.debug("Error computing beam jitter {} {}", ex.toString(), structure);
 
@@ -670,6 +754,21 @@ public class BeamsBuilder
                         }
 
                         registerBeam(hook);
+                    }
+
+                    if (hookDistImpact > distImpact) {
+                        impacts = computeHookImpacts(item, hookDistImpact, itemParams);
+
+                        if ((impacts != null) //
+                                && (impacts.getGrade() >= BeamHookInter.getMinGrade())) {
+                            roughHooks.add(
+                                    new RoughHook(
+                                            structure.getGlyph(),
+                                            hook,
+                                            impacts,
+                                            item.median,
+                                            item.height));
+                        }
                     }
                 }
 
@@ -1642,6 +1741,21 @@ public class BeamsBuilder
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
+    // RoughHook //
+    //-----------//
+    /**
+     * A hook whose border is too rough for its size.
+     */
+    private static record RoughHook(
+            Glyph glyph,
+            BeamHookInter hook, // Null if its grade was too low
+            Impacts impacts, // With more tolerance on the border
+            Line2D median,
+            double height)
+    {
+    }
+
+    //-----------//
     // Constants //
     //-----------//
     private static class Constants
@@ -1756,6 +1870,18 @@ public class BeamsBuilder
         private final Scale.Fraction maxDistanceToBorder = new Scale.Fraction(
                 0.15,
                 "Maximum mean distance to average beam border");
+
+        private final Scale.Fraction minJitterWidth = new Scale.Fraction(
+                2.0,
+                "Minimum width used to normalize the border jitter of a hook");
+
+        private final Scale.Fraction minHookStep = new Scale.Fraction(
+                0.4,
+                "Minimum vertical distance between a rough hook and the full beam next to it");
+
+        private final Scale.Fraction maxHookStep = new Scale.Fraction(
+                1.22,
+                "Maximum vertical distance between a rough hook and the full beam next to it");
 
         private final Constant.Ratio maxJitterRatio = new Constant.Ratio(
                 0.02,
@@ -2234,6 +2360,12 @@ public class BeamsBuilder
 
         final double maxJitterRatio;
 
+        final int minJitterWidth;
+
+        final double minHookStep;
+
+        final double maxHookStep;
+
         final double maxBeltBlackRatio;
 
         final double minCoreBlackRatio;
@@ -2274,6 +2406,9 @@ public class BeamsBuilder
             maxBorderSlopeGap = constants.maxBorderSlopeGap.getValue();
             maxDistanceToBorder = scale.toPixelsDouble(constants.maxDistanceToBorder);
             maxJitterRatio = constants.maxJitterRatio.getValue();
+            minJitterWidth = scale.toPixels(constants.minJitterWidth);
+            minHookStep = scale.toPixelsDouble(constants.minHookStep);
+            maxHookStep = scale.toPixelsDouble(constants.maxHookStep);
             maxBeltBlackRatio = constants.maxBeltBlackRatio.getValue();
             minCoreBlackRatio = constants.minCoreBlackRatio.getValue();
             minExtBlackRatio = constants.minExtBlackRatio.getValue();

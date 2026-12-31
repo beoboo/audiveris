@@ -37,10 +37,12 @@ import static org.audiveris.omr.math.PointUtil.extension;
 import static org.audiveris.omr.math.PointUtil.rounded;
 import static org.audiveris.omr.math.PointUtil.subtraction;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
+import org.audiveris.omr.sheet.grid.LineInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractChordInter;
@@ -55,6 +57,8 @@ import static org.audiveris.omr.util.HorizontalSide.RIGHT;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import ij.process.ByteProcessor;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -99,6 +103,9 @@ public class SlurLinker
 
     //~ Instance fields ----------------------------------------------------------------------------
 
+    /** The containing sheet. */
+    private final Sheet sheet;
+
     /** Scale-dependent parameters. */
     private final Parameters params;
 
@@ -111,6 +118,7 @@ public class SlurLinker
      */
     public SlurLinker (Sheet sheet)
     {
+        this.sheet = sheet;
         params = new Parameters(sheet.getScale());
     }
 
@@ -191,10 +199,12 @@ public class SlurLinker
      * <p>
      * <img alt="Areas image" src="doc-files/SlurAreas.png">
      *
-     * @param slur the slur being processed
+     * @param slur    the slur being processed
+     * @param farther true to look a bit farther from the slur ends hidden by a staff line
      * @return the area on both slur sides
      */
-    public Map<HorizontalSide, Area> defineAreaPair (SlurInter slur)
+    public Map<HorizontalSide, Area> defineAreaPair (SlurInter slur,
+                                                     boolean farther)
     {
         final CubicCurve2D curve = slur.getCurve();
         final Point first = rounded(curve.getP1());
@@ -214,8 +224,12 @@ public class SlurLinker
         // Qualify the slur as horizontal or vertical
         if (isHorizontal(slur)) {
             // Horizontal: Use base parallel to slur
-            firstExt = extension(mid, first, params.coverageHExt);
-            lastExt = extension(mid, last, params.coverageHExt);
+            final int firstReach = farther ? getFartherExtension(first, slurWidth, -hDir)
+                    : params.coverageHExt;
+            final int lastReach = farther ? getFartherExtension(last, slurWidth, hDir)
+                    : params.coverageHExt;
+            firstExt = extension(mid, first, firstReach);
+            lastExt = extension(mid, last, lastReach);
             firstBase = new Point2D.Double(
                     firstExt.getX(),
                     firstExt.getY() + (vDir * params.coverageHDepth));
@@ -327,6 +341,111 @@ public class SlurLinker
         return new Point2D.Double(
                 (bisector.getX2() - bisector.getX1()) / length,
                 (bisector.getY2() - bisector.getY1()) / length);
+    }
+
+    //--------//
+    // goesOn //
+    //--------//
+    /**
+     * Tell whether the ink of the slur goes on beyond the provided end, along the staff line.
+     * <p>
+     * There, the ink is thicker than the staff line alone.
+     *
+     * @param line the staff line which crosses the slur end
+     * @param end  the slur end
+     * @param dir  -1 for a left end, +1 for a right end
+     * @return true if so
+     */
+    private boolean goesOn (LineInfo line,
+                            Point end,
+                            int dir)
+    {
+        final ByteProcessor source = sheet.getPicture().getSource(Picture.SourceKey.BINARY);
+        int thick = 0;
+
+        for (int dx = 1; dx <= params.maxBeyondDx; dx++) {
+            final int x = end.x + (dir * dx);
+
+            if ((x < 0) || (x >= source.getWidth())) {
+                break;
+            }
+
+            final int y = (int) Math.rint(line.yAt((double) x));
+
+            if (inkHeight(source, x, y) >= params.minBeyondInk) {
+                thick++;
+            }
+        }
+
+        return thick >= (params.maxBeyondDx * constants.minBeyondPart.getValue());
+    }
+
+    //-----------//
+    // inkHeight //
+    //-----------//
+    /**
+     * Report the height of the ink around a point.
+     *
+     * @param source the binary image
+     * @param x      point abscissa
+     * @param y      point ordinate
+     * @return the height of the vertical run of ink through this point, 0 if there is no ink
+     */
+    static int inkHeight (ByteProcessor source,
+                          int x,
+                          int y)
+    {
+        if ((y < 0) || (y >= source.getHeight()) || (source.get(x, y) != 0)) {
+            return 0;
+        }
+
+        int top = y;
+        int bottom = y;
+
+        while ((top > 0) && (source.get(x, top - 1) == 0)) {
+            top--;
+        }
+
+        while ((bottom < (source.getHeight() - 1)) && (source.get(x, bottom + 1) == 0)) {
+            bottom++;
+        }
+
+        return bottom - top + 1;
+    }
+
+    //---------------------//
+    // getFartherExtension //
+    //---------------------//
+    /**
+     * Report how far a head can be from the end of a horizontal slur.
+     * <p>
+     * The end of a wide slur, which is rather flat, may be hidden by a staff line. Then the head is
+     * a bit farther.
+     *
+     * @param end       the slur end
+     * @param slurWidth the slur width, in pixels
+     * @param dir       direction from the slur to this end: -1 for left, +1 for right
+     * @return the extension length, in pixels
+     */
+    private int getFartherExtension (Point end,
+                                     int slurWidth,
+                                     int dir)
+    {
+        if (slurWidth < params.wideSlurWidth) {
+            return params.coverageHExt;
+        }
+
+        final Staff staff = sheet.getStaffManager().getClosestStaff(end);
+
+        if (staff != null) {
+            for (LineInfo line : staff.getLines()) {
+                if (abs(line.yAt(end.getX()) - end.y) <= params.maxLineDy) {
+                    return goesOn(line, end, dir) ? params.coverageHExt : params.coverageHExtLine;
+                }
+            }
+        }
+
+        return params.coverageHExt;
     }
 
     //----------------//
@@ -648,6 +767,26 @@ public class SlurLinker
                 2.0, // Was 1.25, now extended to cope with possible aug. dot between head and slur
                 "Length of extension for horizontal slur coverage");
 
+        private final Scale.Fraction coverageHExtLine = new Scale.Fraction(
+                2.75,
+                "Length of extension for horizontal slur coverage, from an end on a staff line");
+
+        private final Scale.Fraction maxLineDy = new Scale.Fraction(
+                0.25,
+                "Maximum vertical distance between a staff line and a slur end hidden by it");
+
+        private final Scale.Fraction maxBeyondDx = new Scale.Fraction(
+                0.75,
+                "Distance beyond a slur end where to look for more ink of the slur");
+
+        private final Constant.Ratio minBeyondInk = new Constant.Ratio(
+                1.75,
+                "Minimum height of the ink, WRT the staff line, where the slur goes on");
+
+        private final Constant.Ratio minBeyondPart = new Constant.Ratio(
+                0.6,
+                "Minimum part of the distance with some ink of the slur");
+
         private final Scale.Fraction coverageHIn = new Scale.Fraction(
                 0.5,
                 "Internal abscissa of horizontal slur coverage");
@@ -709,6 +848,14 @@ public class SlurLinker
     {
         final int coverageHExt;
 
+        final int coverageHExtLine;
+
+        final int maxLineDy;
+
+        final int maxBeyondDx;
+
+        final int minBeyondInk;
+
         final int coverageVExt;
 
         final int coverageHIn;
@@ -741,6 +888,10 @@ public class SlurLinker
         Parameters (Scale scale)
         {
             coverageHExt = scale.toPixels(constants.coverageHExt);
+            coverageHExtLine = scale.toPixels(constants.coverageHExtLine);
+            maxLineDy = scale.toPixels(constants.maxLineDy);
+            maxBeyondDx = scale.toPixels(constants.maxBeyondDx);
+            minBeyondInk = (int) Math.ceil(scale.getFore() * constants.minBeyondInk.getValue());
             coverageHIn = scale.toPixels(constants.coverageHIn);
             coverageHDepth = scale.toPixels(constants.coverageHDepth);
             coverageVExt = scale.toPixels(constants.coverageVExt);

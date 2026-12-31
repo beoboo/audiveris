@@ -67,7 +67,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -1213,6 +1215,51 @@ public class PeakGraph
         }
     }
 
+    //-----------//
+    // getWidows //
+    //-----------//
+    /**
+     * Report the connections to be kept after all, because the ones they were discarded for are
+     * discarded as well.
+     * <p>
+     * In a slanted system, the thin line of a final double bar may connect better with the thick
+     * line of the next staff than the thick line does. As the thin line is finally connected with
+     * its fellow, the thick lines are still available for each other.
+     *
+     * @param edges    all alignments and connections
+     * @param toRemove the ones about to be removed
+     * @return the connections to keep
+     */
+    static Set<BarAlignment> getWidows (Collection<BarAlignment> edges,
+                                        Collection<BarAlignment> toRemove)
+    {
+        final Set<StaffPeak> tops = new HashSet<>();
+        final Set<StaffPeak> bottoms = new HashSet<>();
+
+        for (BarAlignment edge : edges) {
+            if (!toRemove.contains(edge)) {
+                tops.add(edge.getPeak(TOP));
+                bottoms.add(edge.getPeak(BOTTOM));
+            }
+        }
+
+        final List<BarAlignment> candidates = new ArrayList<>(toRemove);
+        candidates.removeIf(edge -> !(edge instanceof BarConnection));
+        candidates.sort(Comparator.comparingDouble(BarAlignment::getGrade).reversed());
+
+        final Set<BarAlignment> widows = new LinkedHashSet<>();
+
+        for (BarAlignment edge : candidates) {
+            if (!tops.contains(edge.getPeak(TOP)) && !bottoms.contains(edge.getPeak(BOTTOM))) {
+                widows.add(edge);
+                tops.add(edge.getPeak(TOP));
+                bottoms.add(edge.getPeak(BOTTOM));
+            }
+        }
+
+        return widows;
+    }
+
     //-----------------//
     // purgeAlignments //
     //-----------------//
@@ -1252,6 +1299,13 @@ public class PeakGraph
         }
 
         if (!toRemove.isEmpty()) {
+            final Set<BarAlignment> widows = getWidows(edgeSet(), toRemove);
+
+            if (!widows.isEmpty()) {
+                logger.debug("Keeping connections {}", widows);
+                toRemove.removeAll(widows);
+            }
+
             logger.debug("Purging alignments {}", toRemove);
             removeAllEdges(toRemove);
         }

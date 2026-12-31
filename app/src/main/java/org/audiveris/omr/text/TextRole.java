@@ -45,6 +45,7 @@ import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ResourceBundle;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Class <code>TextRole</code> describes the role of a piece of text (typically a sentence).
@@ -91,6 +92,9 @@ public enum TextRole
     private static final Constants constants = new Constants();
 
     private static final Logger logger = LoggerFactory.getLogger(TextRole.class);
+
+    /** Finger numbers, side by side. */
+    private static final Pattern FINGER_NUMBERS = Pattern.compile("^\\s*[1-5]+(\\s+[1-5]+)*\\s*$");
 
     private static final ResourceBundle resources = ResourceUtil.getBundle(TextRole.class);
 
@@ -202,6 +206,22 @@ public enum TextRole
                         || (Math.abs(centerX - staffMidX) <= maxDx));
     }
 
+    //-----------------//
+    // isFingerNumbers //
+    //-----------------//
+    /**
+     * Tell whether a line contains nothing but digits from 1 to 5, perhaps with spaces.
+     * <p>
+     * The numbers of an ending are followed by a dot or a comma.
+     *
+     * @param value the line content
+     * @return true if so
+     */
+    public static boolean isFingerNumbers (String value)
+    {
+        return FINGER_NUMBERS.matcher(value).matches();
+    }
+
     //-------//
     // guess //
     //-------//
@@ -309,6 +329,11 @@ public enum TextRole
 
         // Some vowels? (for lyrics)
         boolean hasVowel = line.hasVowell();
+
+        // Finger numbers printed side by side, not the words of a direction
+        if (!leftOfStaves && isFingerNumbers(line.getValue())) {
+            return UnknownRole;
+        }
 
         // Decisions ...
         switch (systemPosition) {

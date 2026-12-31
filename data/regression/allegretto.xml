@@ -1995,15 +1995,6 @@
       <backup>
         <duration>8</duration>
       </backup>
-      <direction placement="below">
-        <direction-type>
-          <dynamics default-y="-120" relative-x="-10">
-            <p/>
-          </dynamics>
-        </direction-type>
-        <staff>2</staff>
-        <sound dynamics="56"></sound>
-      </direction>
       <note default-x="19">
         <pitch>
           <step>D</step>
@@ -2056,12 +2047,6 @@
         <staff>1</staff>
         <beam number="1">begin</beam>
       </note>
-      <direction placement="above">
-        <direction-type>
-          <words default-y="18" relative-x="-29" font-family="serif" font-size="9" font-weight="bold">4 2</words>
-        </direction-type>
-        <staff>1</staff>
-      </direction>
       <note default-x="49">
         <pitch>
           <step>C</step>

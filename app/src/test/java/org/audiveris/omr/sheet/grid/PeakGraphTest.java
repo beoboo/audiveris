@@ -21,12 +21,14 @@
 // </editor-fold>
 package org.audiveris.omr.sheet.grid;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Unit tests for the way {@link PeakGraph} tells the bar lines of a system from other vertical
@@ -62,5 +64,47 @@ public class PeakGraphTest
     public void testAreWellSpread_none ()
     {
         assertFalse(PeakGraph.areWellSpread(List.of(), 1037, 92));
+    }
+
+    /**
+     * A final double bar in a slanted system: the upper thin line connects better with the lower
+     * thick line than the upper thick line does, but it has got its own fellow.
+     */
+    @Test
+    public void testGetWidows ()
+    {
+        final StaffPeak thin1 = peak(2375, 2377);
+        final StaffPeak thick1 = peak(2384, 2392);
+        final StaffPeak thin2 = peak(2368, 2372);
+        final StaffPeak thick2 = peak(2377, 2386);
+        final BarAlignment thins = connection(thin1, thin2, 0.7);
+        final BarAlignment crossed = connection(thin1, thick2, 0.6);
+        final BarAlignment thicks = connection(thick1, thick2, 0.5);
+
+        assertEquals(
+                Set.of(thicks),
+                PeakGraph.getWidows(List.of(thins, crossed, thicks), List.of(crossed, thicks)));
+
+        // Nothing to keep if the lower thick line is already connected
+        assertEquals(
+                Set.of(),
+                PeakGraph.getWidows(List.of(thins, crossed, thicks), List.of(thins, thicks)));
+    }
+
+    private static BarAlignment connection (StaffPeak top,
+                                            StaffPeak bottom,
+                                            double quality)
+    {
+        return new BarConnection(
+                null,
+                new BarAlignment(top, bottom, 0, 0, new BarAlignment.Impacts(quality, quality)),
+                quality,
+                quality);
+    }
+
+    private static StaffPeak peak (int start,
+                                   int stop)
+    {
+        return new StaffPeak(null, 0, 80, start, stop, null);
     }
 }

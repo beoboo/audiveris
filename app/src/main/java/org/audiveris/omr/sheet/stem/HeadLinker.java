@@ -221,14 +221,14 @@ public class HeadLinker
     //-----------------//
     /**
      * Inspect head on all corners.
+     *
+     * @param stemProfile maximum stem profile, which gives the largest gap to look behind
      */
-    public void inspectCLinkers ()
+    public void inspectCLinkers (int stemProfile)
     {
         if (head.isVip()) {
-            logger.info("VIP {} inspectCLinkers", this);
+            logger.info("VIP {} inspectCLinkers stemProfile:{}", this, stemProfile);
         }
-
-        final int stemProfile = system.getSheet().getStub().getProfile();
 
         // Look for targets in all corners
         for (HeadCorner corner : HeadCorner.values()) {
@@ -1133,7 +1133,7 @@ public class HeadLinker
                                 // We can stop here, but let's check for a plain glyph right after
                                 if (i < maxIndex) {
                                     final StemItem nextEv = sb.get(i + 1);
-                                    if (nextEv instanceof GlyphItem) {
+                                    if ((nextEv instanceof GlyphItem) && !isTooFar(nextEv)) {
                                         if (updateStemLine(nextEv.glyph, glyphs, stemLine, maxDx)) {
                                             return i + 1;
                                         }
@@ -1237,7 +1237,21 @@ public class HeadLinker
                         // Plain glyph encountered
                         // Check compatibility with existing stem line
                         if (!updateStemLine(ev.glyph, glyphs, stemLine, maxDx)) {
-                            return i - 1;
+                            if ((stemProfile < Profiles.RATHER_GOOD_HEAD) || (ev.contrib
+                                    < params.minStemTailLg) || !areMereBits(glyphs)) {
+                                return i - 1;
+                            }
+
+                            // The real stem lies behind the gap, forget the bits of ink before it
+                            glyphs.clear();
+                            updateStemLine(ev.glyph, glyphs, stemLine, null);
+
+                            final HeadStemRelation hsRel = checkStemRelation(stemLine, linkProfile);
+                            if (hsRel == null) {
+                                return -1;
+                            }
+
+                            relations.put(this, hsRel);
                         }
                     }
 
@@ -1614,6 +1628,109 @@ public class HeadLinker
                 }
             }
 
+            //-----------//
+            // getLength //
+            //-----------//
+            /**
+             * Report the length of ink that can be reached with the provided profile.
+             *
+             * @param profile provided profile level
+             * @return the length, in pixels
+             */
+            int getLength (int profile)
+            {
+                return sb.getLength(profile);
+            }
+
+            //----------------//
+            // isTailTooShort //
+            //----------------//
+            /**
+             * Tell whether the stem would end too close to its last good head, with no beam.
+             *
+             * @param lastIndex index of the last stem item
+             * @param linkers   the linkers of the heads and beams along the stem
+             * @return true if so
+             */
+            private boolean isTailTooShort (int lastIndex,
+                                            Set<StemLinker> linkers)
+            {
+                double lastY = refPt.getY();
+                double headY = refPt.getY();
+
+                for (StemLinker linker : linkers) {
+                    if (linker instanceof CLinker cl) {
+                        if (cl.getHead().getGrade() >= params.minCutStemHeadGrade) {
+                            headY = (yDir > 0) ? Math.max(headY, cl.getReferencePoint().getY())
+                                    : Math.min(headY, cl.getReferencePoint().getY());
+                        }
+                    } else {
+                        return false;
+                    }
+                }
+
+                for (int i = 0; i <= lastIndex; i++) {
+                    final StemItem item = sb.get(i);
+
+                    if (!(item instanceof GapItem) && (item.line != null)) {
+                        lastY = (yDir > 0) ? Math.max(lastY, item.line.getY2())
+                                : Math.min(lastY, item.line.getY1());
+                    }
+                }
+
+                return (yDir * (lastY - headY)) < params.bestStemTailLg;
+            }
+
+            //----------//
+            // isTooFar //
+            //----------//
+            /**
+             * Tell whether the item, found behind a gap once the stem is already long enough, goes
+             * too far to be a part of the stem.
+             *
+             * @param item the item to check
+             * @return true if so
+             */
+            private boolean isTooFar (StemItem item)
+            {
+                final double endY = (yDir > 0) ? item.line.getY2() : item.line.getY1();
+                double headY = refPt.getY();
+
+                // Last good head before the end of the item
+                for (int i = 0; i <= sb.maxIndex(); i++) {
+                    if (sb.get(i) instanceof LinkerItem li && li.linker instanceof CLinker cl //
+                            && (cl.getHead().getGrade() >= params.minCutStemHeadGrade)) {
+                        final double y = cl.getReferencePoint().getY();
+
+                        if ((yDir * (y - headY) > 0) && (yDir * (endY - y) > 0)) {
+                            headY = y;
+                        }
+                    }
+                }
+
+                return (yDir * (endY - headY)) > params.maxCutStemTailLg;
+            }
+
+            //-------------//
+            // areMereBits //
+            //-------------//
+            /**
+             * Tell whether these glyphs are too small for being a stem.
+             *
+             * @param glyphs the glyphs to check
+             * @return true if so
+             */
+            private boolean areMereBits (Set<Glyph> glyphs)
+            {
+                int length = 0;
+
+                for (Glyph glyph : glyphs) {
+                    length += getContrib(glyph.getBounds());
+                }
+
+                return length <= params.minSeedContrib;
+            }
+
             //----------//
             // isClosed //
             //----------//
@@ -1682,6 +1799,20 @@ public class HeadLinker
                         glyphs);
                 if (lastIndex == -1) {
                     return false;
+                }
+
+                // A tiny cut in the stem should not leave it with a too short tail
+                if ((stemProfile < linkProfile) //
+                        && (lastIndex < sb.maxIndex()) //
+                        && mayHaveCutStem(
+                                head.getShape(),
+                                head.getGrade(),
+                                hSide,
+                                vSide,
+                                params.minCutStemHeadGrade) //
+                        && isTailTooShort(lastIndex, relations.keySet()) //
+                        && link(linkProfile, linkProfile, append)) {
+                    return true;
                 }
 
                 // Stem built from glyphs

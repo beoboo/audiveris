@@ -51,6 +51,7 @@ import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.OctaveShiftInter;
 import org.audiveris.omr.sig.inter.SmallChordInter;
 import org.audiveris.omr.sig.inter.StemInter;
+import org.audiveris.omr.sig.inter.WordInter;
 import org.audiveris.omr.sig.relation.BeamPortion;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.Exclusion;
@@ -252,6 +253,15 @@ public class SymbolsBuilder
             glyph = (number.getId() != 0) ? number
                     : sheet.getGlyphIndex().registerOriginal(number);
             evals = new Evaluation[] { octave };
+        } else {
+            final Glyph mark = MarkShape.isRest(evals) ? glyph
+                    : MarkShape.removeDigit(glyph, sheet.getInterline());
+
+            if (mark != glyph) {
+                glyph = sheet.getGlyphIndex().registerOriginal(mark);
+            }
+
+            evals = MarkShape.evaluate(glyph, evals, sheet.getInterline());
         }
 
         // Create one interpretation for each acceptable evaluation
@@ -278,6 +288,10 @@ public class SymbolsBuilder
 
                     createdInters.add(created);
                     symbols.add(created);
+
+                    if ((eval.shape == Shape.MARCATO) || (eval.shape == Shape.MARCATO_BELOW)) {
+                        removeMarcatoWord(created);
+                    }
                 }
             } catch (Exception ex) {
                 logger.warn(ct.trans("error.in.glyph.evaluation", ex), ex);
@@ -598,6 +612,43 @@ public class SymbolsBuilder
                 if (classifier.isBigEnough(glyph, interline)) {
                     evaluateGlyph(glyph);
                 }
+            }
+        }
+    }
+
+    //-------------------//
+    // removeMarcatoWord //
+    //-------------------//
+    /**
+     * Remove the short word (a "v", or the "A" of a chord name) read from the ink of a marcato.
+     *
+     * @param marcato the marcato, linked to its chord
+     */
+    private void removeMarcatoWord (Inter marcato)
+    {
+        final Rectangle box = marcato.getBounds();
+
+        for (Inter inter : system.getSig().inters(WordInter.class)) {
+            final WordInter word = (WordInter) inter;
+
+            if (word.isManual() || (word.getValue().length() > constants.maxMarcatoWord
+                    .getValue())) {
+                continue;
+            }
+
+            final Rectangle wordBox = word.getBounds();
+            final Rectangle common = box.intersection(wordBox);
+
+            if (common.isEmpty()) {
+                continue;
+            }
+
+            final double area = common.width * common.height;
+
+            if ((area >= (constants.minMarcatoInWord.getValue() * wordBox.width * wordBox.height))
+                    && (area >= (constants.minWordInMarcato.getValue() * box.width * box.height))) {
+                logger.debug("Marcato instead of {}", word);
+                word.remove();
             }
         }
     }
@@ -975,6 +1026,19 @@ public class SymbolsBuilder
     private static class Constants
             extends ConstantSet
     {
+        private final Constant.Integer maxMarcatoWord = new Constant.Integer(
+                "letter count",
+                3,
+                "Maximum number of chars for a word which is a marcato");
+
+        private final Constant.Ratio minMarcatoInWord = new Constant.Ratio(
+                0.4,
+                "Minimum part of a word covered by the marcato it is read from");
+
+        private final Constant.Ratio minWordInMarcato = new Constant.Ratio(
+                0.6,
+                "Minimum part of a marcato covered by the word read from it");
+
         private final Constant.Boolean printWatch = new Constant.Boolean(
                 false,
                 "Should we print out the stop watch?");

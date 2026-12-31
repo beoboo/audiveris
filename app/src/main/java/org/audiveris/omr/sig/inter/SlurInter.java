@@ -853,7 +853,7 @@ public class SlurInter
         SlurLinker slurLinker = new SlurLinker(system.getSheet());
 
         // Define slur side areas
-        Map<HorizontalSide, Area> sideAreas = slurLinker.defineAreaPair(this);
+        Map<HorizontalSide, Area> sideAreas = slurLinker.defineAreaPair(this, false);
 
         // Retrieve candidate chords
         Map<HorizontalSide, List<Inter>> chords = new EnumMap<>(HorizontalSide.class);

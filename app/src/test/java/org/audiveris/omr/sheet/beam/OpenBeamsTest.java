@@ -73,6 +73,25 @@ public class OpenBeamsTest
         assertTrue("Next piece", OpenBeams.isSameInk(beam, beam(643, 2629, 765, 2629), 5));
     }
 
+    /** A hook is one step away from a beam, ledgers below high notes are not (b10-p23 bar 6). */
+    @Test
+    public void testHookStep ()
+    {
+        final Line2D beam = new Line2D.Double(1166, 1392, 1315, 1385);
+        final double il = 17;
+        assertTrue(step(new Line2D.Double(1290, 1370, 1314, 1369), beam, il));
+        assertFalse("Ledgers", step(new Line2D.Double(1220, 1358, 1260, 1358), beam, il));
+        assertFalse("Same ink", step(new Line2D.Double(1220, 1389, 1260, 1388), beam, il));
+        assertFalse("Beside", step(new Line2D.Double(1320, 1370, 1344, 1369), beam, il));
+    }
+
+    private static boolean step (Line2D hook,
+                                 Line2D beam,
+                                 double il)
+    {
+        return BeamsBuilder.isStep(hook, beam, 0.4 * il, 1.22 * il);
+    }
+
     /** Another reading of the same beam, or of a part of it. */
     @Test
     public void testSameInk ()
