@@ -37,6 +37,7 @@ import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.rhythm.Measure;
+import org.audiveris.omr.sheet.symbol.FalseMarks;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.BarlineInter;
@@ -121,6 +122,9 @@ public class EndingsBuilder
     public void buildEndings ()
     {
         curves.getSegments().forEach(segment -> processSegment(segment));
+
+        // Discard the flat slurs, dashed lines, pedal lines... taken for endings
+        new FalseMarks(sheet).processEndings();
     }
 
     //------------//
@@ -277,25 +281,15 @@ public class EndingsBuilder
         // Left leg (optional)
         final Point leftPt = seg.getEnd(true);
         final int leftStaffY = staff.getFirstLine().yAt(leftPt.x);
-        final Filament leftLeg = lookupEndLeg(seg, leftPt, leftStaffY, system);
+        final Filament leftLeg = lookupLeg(seg, leftPt, leftStaffY, system);
 
         // Right leg (optional)
         final Point rightPt = seg.getEnd(false);
         final int rightStaffY = staff.getFirstLine().yAt(rightPt.x);
-        final Filament rightLeg = lookupEndLeg(seg, rightPt, rightStaffY, system);
+        final Filament rightLeg = lookupLeg(seg, rightPt, rightStaffY, system);
 
         // A bracket with a left leg and its number is an ending, whatever its length and height
-        final boolean hasNumber = hasNumber(line, leftStaffY, system);
-        final boolean numbered = (leftLeg != null) && hasNumber;
-
-        // An ending starts with a leg or a number, unless it continues one of the previous system.
-        // Otherwise, this is a flat slur, a dashed line, a pedal line...
-        if ((leftLeg == null) && !hasNumber && ((rightLeg == null) || (measure.getStack() != system
-                .getFirstStack()))) {
-            logger.debug("Ending {} without start", segment);
-
-            return null;
-        }
+        final boolean numbered = (leftLeg != null) && hasNumber(line, leftStaffY, system);
 
         if (shortForMeasure && !numbered) {
             logger.debug("Ending {} too short compared with related {}", segment, measure);
@@ -556,43 +550,9 @@ public class EndingsBuilder
      * @param text the text to check, perhaps null
      * @return true if so
      */
-    static boolean isEndingNumber (String text)
+    public static boolean isEndingNumber (String text)
     {
         return (text != null) && ENDING_NUMBER.matcher(text.trim()).matches();
-    }
-
-    //--------------//
-    // lookupEndLeg //
-    //--------------//
-    /**
-     * Look for the leg at one end of the ending line.
-     * <p>
-     * A leg starts from the line. A vertical which also goes on above the line just crosses it:
-     * this is the case of a bar line which joins two staves, with a flat slur between them.
-     *
-     * @param seg    the horizontal segment
-     * @param endPt  end point of the segment
-     * @param staffY ordinate of the staff first line, below the end point
-     * @param system the containing system
-     * @return the leg found, or null if none
-     */
-    private Filament lookupEndLeg (SegmentInfo seg,
-                                   Point endPt,
-                                   int staffY,
-                                   SystemInfo system)
-    {
-        final Filament leg = lookupLeg(seg, endPt, staffY, system);
-
-        if ((leg != null) && (lookupRisingLeg(
-                endPt,
-                endPt.y - params.minCrossing,
-                system) != null)) {
-            logger.debug("Ending {} crossed by {}", seg, leg);
-
-            return null;
-        }
-
-        return leg;
     }
 
     //-----------------//
@@ -738,10 +698,6 @@ public class EndingsBuilder
                 3.0,
                 "Maximum abscissa shift between the ending left end and its number");
 
-        private final Scale.Fraction minCrossing = new Scale.Fraction(
-                2.0,
-                "Height above the ending line where nothing should prolong a leg");
-
         private final Scale.Fraction maxBoxGap = new Scale.Fraction(
                 0.25,
                 "Maximum hole in the horizontal joining the legs of a box");
@@ -766,8 +722,6 @@ public class EndingsBuilder
 
         final int maxNumberShift;
 
-        final int minCrossing;
-
         Parameters (Scale scale)
         {
             super(scale);
@@ -777,7 +731,6 @@ public class EndingsBuilder
             maxLegBarShift = scale.toPixels(constants.maxLegBarShift);
             minGapFromStaffLow = scale.toPixels(constants.minGapFromStaffLow);
             maxNumberShift = scale.toPixels(constants.maxNumberShift);
-            minCrossing = scale.toPixels(constants.minCrossing);
         }
     }
 }

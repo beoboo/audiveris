@@ -35,6 +35,8 @@ import org.junit.Test;
 import ij.process.ByteProcessor;
 
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
 import java.util.List;
 
 /**
@@ -113,6 +115,151 @@ public class FalseMarksTest
         final List<Blob> blobs = dotBlobs(image, 100, 100, 9, 10);
         assertTrue(FalseMarks.isDigitPiece(blobs, 0.25, IL));
         assertFalse(FalseMarks.isDigitPiece(blobs, 0.1, IL));
+    }
+
+    /** Dot after an eighth rest, before a second dot, a parenthesis, or the digit it belongs to. */
+    @Test
+    public void testAugDigitPiece ()
+    {
+        final ByteProcessor rest = image();
+        fill(rest, 100, 100, 9, 9);
+        fill(rest, 78, 95, 18, 36);
+        assertTrue(FalseMarks.isDigitPiece(dotBlobs(rest, 100, 100, 9, 9), 0.25, IL));
+        assertFalse(FalseMarks.isAugDigitPiece(dotBlobs(rest, 100, 100, 9, 9), IL));
+
+        final ByteProcessor twoDots = image();
+        fill(twoDots, 100, 100, 9, 9);
+        fill(twoDots, 111, 100, 9, 9);
+        assertFalse(FalseMarks.isAugDigitPiece(dotBlobs(twoDots, 100, 100, 9, 9), IL));
+
+        final ByteProcessor parenthesis = image();
+        fill(parenthesis, 100, 100, 9, 9);
+        fill(parenthesis, 111, 90, 9, 30);
+        assertFalse(FalseMarks.isAugDigitPiece(dotBlobs(parenthesis, 100, 100, 9, 9), IL));
+
+        final ByteProcessor digit = image();
+        fill(digit, 100, 100, 8, 8);
+        fill(digit, 109, 97, 13, 24);
+        assertTrue(FalseMarks.isAugDigitPiece(dotBlobs(digit, 100, 100, 8, 8), IL));
+    }
+
+    /** The two halves of the bracket around a "3", compared with a letter. */
+    @Test
+    public void testHalfBracket ()
+    {
+        final Rectangle three = new Rectangle(98, 98, 18, 30);
+        final ByteProcessor image = image();
+        fill(image, 100, 100, 14, 22);
+        fill(image, 60, 109, 34, 3); // Left half
+        fill(image, 60, 109, 3, 14);
+        fill(image, 113, 125, 41, 3); // Right half, which starts within the bounds of the sign
+        fill(image, 151, 111, 3, 14);
+
+        final List<Blob> halves = around(image, three, 4 * IL, IL);
+        assertEquals(3, halves.size());
+
+        for (Blob blob : halves) {
+            final boolean isDigit = blob.box().x == 100;
+            assertEquals(!isDigit, FalseMarks.isHalfBracket(image, blob, three, IL));
+        }
+
+        final ByteProcessor word = image();
+        fill(word, 100, 100, 14, 22);
+        fill(word, 118, 100, 20, 22);
+
+        for (Blob blob : around(word, three, 4 * IL, IL)) {
+            assertFalse(FalseMarks.isHalfBracket(word, blob, three, IL));
+        }
+    }
+
+    /** The line of an ending is printed as a whole, a slur just crosses the straight line. */
+    @Test
+    public void testInkAlong ()
+    {
+        final Line2D line = new Line2D.Double(50, 101, 249, 101);
+        final ByteProcessor printed = image();
+        fill(printed, 50, 100, 200, 3);
+        assertEquals(1.0, FalseMarks.inkAlong(printed, line, IL), 0.01);
+
+        final ByteProcessor dashed = image();
+
+        for (int x = 50; x < 250; x += 20) {
+            fill(dashed, x, 100, 10, 3);
+        }
+
+        assertEquals(0.5, FalseMarks.inkAlong(dashed, line, IL), 0.01);
+        assertEquals(0.0, FalseMarks.inkAlong(image(), line, IL), 0.01);
+    }
+
+    /** The ledger between two chords is next to a second head, a tenuto is not. */
+    @Test
+    public void testBeforeHead ()
+    {
+        final Rectangle line = new Rectangle(100, 100, 45, 5);
+
+        // Tenuto above a head, with a digit above it
+        final ByteProcessor tenuto = image();
+        fill(tenuto, 100, 100, 45, 5);
+        fill(tenuto, 108, 112, 28, 20);
+        fill(tenuto, 115, 70, 15, 24);
+        assertFalse(beforeHead(tenuto, line, true));
+        assertTrue(beforeHead(tenuto, line, false));
+
+        // Ledger below a black head with its stem
+        final ByteProcessor black = image();
+        fill(black, 100, 100, 45, 5);
+        fill(black, 108, 75, 28, 20);
+        fill(black, 133, 25, 3, 60);
+        assertTrue(beforeHead(black, line, true));
+
+        // Ledger below a whole note
+        final ByteProcessor whole = image();
+        fill(whole, 100, 100, 45, 5);
+        fill(whole, 105, 75, 36, 4);
+        fill(whole, 105, 91, 36, 4);
+        fill(whole, 105, 75, 10, 20);
+        fill(whole, 131, 75, 10, 20);
+        assertTrue(beforeHead(whole, line, true));
+    }
+
+    /** The line of an ending is alone, with some text below. */
+    @Test
+    public void testStaffLine ()
+    {
+        final Line2D line = new Line2D.Double(50, 51, 249, 51);
+        final ByteProcessor ending = image();
+        fill(ending, 50, 50, 200, 3);
+        fill(ending, 60, 65, 100, 24);
+        assertFalse(FalseMarks.isStaffLine(ending, line, IL));
+
+        // The first line of a staff, then the middle one
+        final ByteProcessor staff = image();
+
+        for (int i = 0; i < 5; i++) {
+            fill(staff, 0, 50 + (i * IL), 300, 3);
+        }
+
+        assertTrue(FalseMarks.isStaffLine(staff, line, IL));
+
+        final Line2D middle = new Line2D.Double(50, 51 + (2 * IL), 249, 51 + (2 * IL));
+        assertTrue(FalseMarks.isStaffLine(staff, middle, IL));
+    }
+
+    /** The leg of an ending starts at its line, a bar line between two staves crosses it. */
+    @Test
+    public void testInkBeyond ()
+    {
+        final Point2D corner = new Point2D.Double(101, 101);
+        final ByteProcessor bracket = image();
+        fill(bracket, 100, 100, 150, 3);
+        fill(bracket, 100, 100, 3, 80);
+        assertEquals(0.0, FalseMarks.inkBeyond(bracket, corner, IL, -2.0), 0.01);
+        assertEquals(1.0, FalseMarks.inkBeyond(bracket, corner, IL, 2.5), 0.01);
+
+        final ByteProcessor crossed = image();
+        fill(crossed, 100, 100, 150, 3);
+        fill(crossed, 100, 50, 3, 150);
+        assertEquals(1.0, FalseMarks.inkBeyond(crossed, corner, IL, -2.0), 0.01);
     }
 
     /** Period after "cresc". */
@@ -270,6 +417,24 @@ public class FalseMarksTest
         assertTrue(inWord(spaced, p));
     }
 
+    /** A sign between two parentheses, compared with three letters. */
+    @Test
+    public void testParentheses ()
+    {
+        final Rectangle p = new Rectangle(100, 100, 24, 30);
+        final ByteProcessor sign = image();
+        fill(sign, 100, 100, 24, 30);
+        fill(sign, 86, 95, 9, 34);
+        fill(sign, 129, 95, 9, 34);
+        assertFalse(inWord(sign, p));
+
+        final ByteProcessor word = image();
+        fill(word, 100, 100, 24, 30);
+        fill(word, 80, 100, 15, 23);
+        fill(word, 129, 100, 15, 23);
+        assertTrue(inWord(word, p));
+    }
+
     /** Two letters of a word, and the high f of a sign next to a word. */
     @Test
     public void testHighLetter ()
@@ -333,7 +498,6 @@ public class FalseMarksTest
         assertTrue(inDigit(image, new Rectangle(100, 100, 16, 23), null));
     }
 
-    /** A "2" in three pieces, compared with a tenuto below a dot and with a speck near a dot. */
     /** A dot right above or below a black head belongs to this head, whatever its link says. */
     @Test
     public void testNextToHead ()
@@ -367,6 +531,7 @@ public class FalseMarksTest
         assertFalse(FalseMarks.isNextToHead(line, dot, IL));
     }
 
+    /** A "2" in three pieces, compared with a tenuto below a dot and with a speck near a dot. */
     @Test
     public void testBrokenDigit ()
     {
@@ -408,6 +573,13 @@ public class FalseMarksTest
         final ByteProcessor square = image();
         fill(square, 100, 100, 10, 10);
         assertEquals(1, FalseMarks.solidity(square, new Rectangle(95, 95, 20, 20)), 0);
+    }
+
+    private static boolean beforeHead (ByteProcessor image,
+                                       Rectangle line,
+                                       boolean above)
+    {
+        return FalseMarks.isBeforeHead(image, line, around(image, line, 2 * IL, 2 * IL), above, IL);
     }
 
     private static List<Blob> around (ByteProcessor image,
