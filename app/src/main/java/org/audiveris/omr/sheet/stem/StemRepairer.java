@@ -28,11 +28,14 @@ import org.audiveris.omr.math.LineUtil;
 import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Profiles;
 import org.audiveris.omr.sheet.Scale;
+import org.audiveris.omr.sheet.note.LostHeads;
 import org.audiveris.omr.sheet.stem.HeadLinker.SLinker.CLinker;
 import org.audiveris.omr.sig.SIGraph;
+import org.audiveris.omr.sig.inter.AbstractBeamInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
 import org.audiveris.omr.sig.inter.StemInter;
+import org.audiveris.omr.sig.relation.BeamPortion;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
 import org.audiveris.omr.sig.relation.HeadStemRelation;
 import org.audiveris.omr.sig.relation.Relation;
@@ -58,6 +61,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,7 +75,8 @@ import java.util.Set;
  * <ol>
  * <li>Twin stems: the same stem found once from each of two heads of a chord. As they compete, all
  * the heads of the loser would be lost.
- * <li>The stem of the chord a bare head belongs to.
+ * <li>The stem of the chord a bare head belongs to, unless the ink shows a stem of its own in the
+ * other direction: two voices may start together.
  * <li>A stem behind a gap, at the normal corner of a bare head (or of a head linked only to a
  * "stem" on its wrong side, typically the thin curve of its flag).
  * </ol>
@@ -93,6 +98,9 @@ class StemRepairer
     private final SIGraph sig;
 
     private final Scale scale;
+
+    /** Heads next to a chord, with a stem of their own in the other direction. */
+    private final Set<HeadInter> ownStemHeads = new LinkedHashSet<>();
 
     //~ Constructors -------------------------------------------------------------------------------
 
@@ -141,6 +149,14 @@ class StemRepairer
 
         // Once more, with the stems just found
         linkToChords(candidates);
+
+        // No stem could be built for these heads of another voice, and nobody else would bring them
+        // back: a head in the wrong chord is better than no head at all
+        for (HeadInter head : ownStemHeads) {
+            if (isBare(head) && !LostHeads.isGoodEnough(head) && !hasLinkedCompetitor(head)) {
+                linkToChord(head, false);
+            }
+        }
     }
 
     //--------------//
@@ -170,7 +186,7 @@ class StemRepairer
     {
         for (HeadInter head : heads) {
             if (isBare(head) && !hasLinkedCompetitor(head)) {
-                linkToChord(head);
+                linkToChord(head, true);
             }
         }
     }
@@ -180,6 +196,8 @@ class StemRepairer
     //---------------------//
     /**
      * Tell whether the ink of the provided head is already used by a better head with a stem.
+     * <p>
+     * A small head can also be found inside a normal one, perhaps with a better grade.
      *
      * @param head the head to check
      * @return true if so
@@ -187,9 +205,13 @@ class StemRepairer
     private boolean hasLinkedCompetitor (HeadInter head)
     {
         for (Inter other : sig.getCompetingInters(head)) {
-            if ((other instanceof HeadInter) && (other.getGrade() >= head.getGrade())
-                    && sig.hasRelation(other, HeadStemRelation.class)) {
-                return true;
+            if ((other instanceof HeadInter) && sig.hasRelation(other, HeadStemRelation.class)) {
+                final double minGrade = (head.getShape().isSmallHead() && !other.getShape()
+                        .isSmallHead()) ? constants.minNormalGrade.getValue() : head.getGrade();
+
+                if (other.getGrade() >= minGrade) {
+                    return true;
+                }
             }
         }
 
@@ -399,6 +421,10 @@ class StemRepairer
         int bestLength = scale.toPixels(constants.minStemLength) - 1;
 
         for (VerticalSide vSide : VerticalSide.values()) {
+            if (hasStemOnOtherSide(head, vSide, false)) {
+                continue; // Perhaps the stem of another voice
+            }
+
             final CLinker cl = linker.getCornerLinker((vSide == TOP) ? RIGHT : LEFT, vSide);
             cl.inspect(profile);
 
@@ -418,7 +444,74 @@ class StemRepairer
         if (best.link(profile, linkProfile, true) && !undoWrongStem(head, oldLinks, stems)) {
             logger.debug("{} linked behind a gap, length:{}", best, bestLength);
             sig.removeAllEdges(wrongs);
+            unlinkOtherBeams(head, oldLinks);
         }
+    }
+
+    //------------------//
+    // unlinkOtherBeams //
+    //------------------//
+    /**
+     * Unlink the new stem of the head from the beams of another voice.
+     * <p>
+     * The stem ends near the middle of such a beam, without touching it, and all the other stems of
+     * the beam are on the other side.
+     *
+     * @param head     the head just linked
+     * @param oldLinks the previous links of all stems
+     */
+    private void unlinkOtherBeams (HeadInter head,
+                                   Set<Relation> oldLinks)
+    {
+        for (Relation rel : sig.getRelations(head, HeadStemRelation.class)) {
+            final StemInter stem = (StemInter) sig.getOppositeInter(head, rel);
+
+            for (Relation r : new ArrayList<>(sig.getRelations(stem, BeamStemRelation.class))) {
+                final AbstractBeamInter beam = (AbstractBeamInter) sig.getOppositeInter(stem, r);
+
+                if (!oldLinks.contains(r) //
+                        && (((BeamStemRelation) r).getBeamPortion() == BeamPortion.CENTER)
+                        && isOtherBeam(
+                                stem.getMedian(),
+                                beam.getMedian(),
+                                beam.getHeight(),
+                                beam.getStems().stream().filter(other -> other != stem).map(
+                                        StemInter::getMedian).toList(),
+                                scale.toPixelsDouble(constants.minBeamGap))) {
+                    logger.debug("{} not linked to {}", stem, beam);
+                    sig.removeEdge(r);
+                }
+            }
+        }
+    }
+
+    //-------------//
+    // isOtherBeam //
+    //-------------//
+    /**
+     * Tell whether a stem does not touch a beam whose other stems are all on the other side.
+     *
+     * @param stem   the stem line, from top to bottom
+     * @param beam   the middle line of the beam
+     * @param height the height of the beam
+     * @param others the lines of the other stems of the beam
+     * @param minGap minimum distance between the stem end and the beam border
+     * @return true if so
+     */
+    static boolean isOtherBeam (Line2D stem,
+                                Line2D beam,
+                                double height,
+                                List<Line2D> others,
+                                double minGap)
+    {
+        final double yBeam = LineUtil.yAtX(beam, stem.getX1());
+        final boolean below = (stem.getY1() + stem.getY2()) > (2 * yBeam);
+        final double gap = (below ? (stem.getY1() - yBeam) : (yBeam - stem.getY2())) - (height / 2);
+
+        return (gap >= minGap) && !others.isEmpty() && others.stream().allMatch(
+                other -> ((other.getY1() + other.getY2()) > (2 * LineUtil.yAtX(
+                        beam,
+                        other.getX1()))) != below);
     }
 
     //---------------//
@@ -496,33 +589,72 @@ class StemRepairer
     //-------------//
     /**
      * Link the head to the stem of the closest aligned head, if it goes away from our head.
+     * <p>
+     * Two voices may start together, each one with its own stem: up for the upper head, down for
+     * the lower one. So we check that the head has no stem of its own in the other direction.
      *
-     * @param head the head to link
+     * @param head     the head to link
+     * @param checkInk true to check that the head has no stem of its own
      */
-    private void linkToChord (HeadInter head)
+    private void linkToChord (HeadInter head,
+                              boolean checkInk)
+    {
+        final ChordLink up = findChordLink(head, TOP);
+        final ChordLink down = findChordLink(head, BOTTOM);
+
+        if ((up == null) && (down == null)) {
+            return;
+        }
+
+        final boolean isUp = (down == null) || ((up != null) && (up.dy <= down.dy));
+        final ChordLink other = isUp ? down : up;
+        final boolean onOtherSide = checkInk && hasStemOnOtherSide(
+                head,
+                isUp ? TOP : BOTTOM,
+                other != null);
+        final ChordLink link = onOtherSide ? other : (isUp ? up : down);
+
+        if (link != null) {
+            logger.debug("{} linked to the stem of its chord {}", head, link.stem);
+            sig.addEdge(head, link.stem, link.rel);
+            head.getLinker().getSLinkers().get(link.rel.getHeadSide()).setLinked(true);
+        } else {
+            logger.debug("{} has a stem of its own", head);
+            ownStemHeads.add(head);
+        }
+    }
+
+    //---------------//
+    // findChordLink //
+    //---------------//
+    /**
+     * Look for the closest aligned head with a stem which goes away from our head.
+     *
+     * @param head  the head to link
+     * @param vSide where to look at: TOP for a stem up, BOTTOM for a stem down
+     * @return the possible link, or null
+     */
+    private ChordLink findChordLink (HeadInter head,
+                                     VerticalSide vSide)
     {
         final Rectangle box = head.getBounds();
         final Point center = head.getCenter();
         final double maxDx = scale.toPixelsDouble(constants.maxChordDx);
-        double bestDy = scale.toPixelsDouble(constants.maxChordDy);
         final double minDy = scale.toPixelsDouble(constants.minChordDy);
-        StemInter bestStem = null;
-        HeadStemRelation bestRel = null;
+        final double maxDy = scale.toPixelsDouble(constants.maxChordDy);
+        final HorizontalSide hSide = (vSide == TOP) ? RIGHT : LEFT;
+        ChordLink best = null;
 
         for (Inter inter : retriever.getSystemHeads()) {
             final HeadInter other = (HeadInter) inter;
-            final Rectangle otherBox = other.getBounds();
-            final double dy = other.getCenter().y - center.y; // Positive if the other is below us
+            final double dy = (other.getCenter().y - center.y) * ((vSide == TOP) ? -1 : 1);
 
             if ((other == head) || (other.getStaff() != head.getStaff())
-                    || (Math.abs(otherBox.x - box.x) > maxDx) || (Math.abs(dy) < minDy)
-                    || (Math.abs(dy) >= bestDy) || !other.getShape().getNoteDuration().equals(
-                            head.getShape().getNoteDuration())) {
+                    || (Math.abs(other.getBounds().x - box.x) > maxDx) || (dy < minDy)
+                    || (dy >= ((best != null) ? best.dy : maxDy)) || !other.getShape()
+                            .getNoteDuration().equals(head.getShape().getNoteDuration())) {
                 continue;
             }
-
-            final HorizontalSide hSide = (dy > 0) ? LEFT : RIGHT;
-            final VerticalSide vSide = (dy > 0) ? BOTTOM : TOP;
 
             for (Relation r : sig.getRelations(other, HeadStemRelation.class)) {
                 final StemInter stem = (StemInter) sig.getOppositeInter(other, r);
@@ -535,18 +667,68 @@ class StemRepairer
                 final HeadStemRelation rel = extendedRelation(head, stem, hSide, vSide);
 
                 if (rel != null) {
-                    bestDy = Math.abs(dy);
-                    bestStem = stem;
-                    bestRel = rel;
+                    best = new ChordLink(stem, rel, dy);
                 }
             }
         }
 
-        if (bestStem != null) {
-            logger.debug("{} linked to the stem of its chord {}", head, bestStem);
-            sig.addEdge(head, bestStem, bestRel);
-            head.getLinker().getSLinkers().get(bestRel.getHeadSide()).setLinked(true);
+        return best;
+    }
+
+    //--------------------//
+    // hasStemOnOtherSide //
+    //--------------------//
+    private boolean hasStemOnOtherSide (HeadInter head,
+                                        VerticalSide vSide,
+                                        boolean betweenChords)
+    {
+        return hasStemOnOtherSide(
+                retriever.getSystem().getSheet().getPicture().getSource(Picture.SourceKey.BINARY),
+                head.getBounds(),
+                vSide,
+                betweenChords,
+                scale.getInterline(),
+                scale.getMaxStem());
+    }
+
+    //--------------------//
+    // hasStemOnOtherSide //
+    //--------------------//
+    /**
+     * Tell whether the ink shows that the stem of a head does not go towards the head next to it,
+     * but in the other direction.
+     *
+     * @param ink           the binary image
+     * @param box           the bounds of the head
+     * @param vSide         the direction of the stem of the next head
+     * @param betweenChords true if there is also a head with such a stem in the other direction
+     * @param interline     the staff interline
+     * @param maxStem       the maximum stem thickness
+     * @return true if so
+     */
+    static boolean hasStemOnOtherSide (ByteProcessor ink,
+                                       Rectangle box,
+                                       VerticalSide vSide,
+                                       boolean betweenChords,
+                                       int interline,
+                                       int maxStem)
+    {
+        final double opposite = LostHeads.getStemInk(
+                ink,
+                box,
+                (vSide == TOP) ? BOTTOM : TOP,
+                interline,
+                maxStem);
+
+        if (opposite == 0) {
+            return false;
         }
+
+        final double same = LostHeads.getStemInk(ink, box, vSide, interline, maxStem);
+
+        // With ink on both sides, a finger number or an accent is not as black as a stem.
+        // Between two chords, both stems are true ones, so this says nothing.
+        return (same == 0) || (!betweenChords && (opposite > same));
     }
 
     //------------------//
@@ -819,6 +1001,16 @@ class StemRepairer
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
+    // ChordLink //
+    //-----------//
+    /**
+     * A possible link between a head and the stem of a head next to it, at the dy distance.
+     */
+    private static record ChordLink(StemInter stem, HeadStemRelation rel, double dy)
+    {
+    }
+
+    //-----------//
     // Constants //
     //-----------//
     private static class Constants
@@ -864,6 +1056,14 @@ class StemRepairer
         private final Constant.Ratio minHeadGrade = new Constant.Ratio(
                 0.5,
                 "Minimum intrinsic grade of a good head on a stem");
+
+        private final Scale.Fraction minBeamGap = new Scale.Fraction(
+                0.2,
+                "Minimum distance between a stem and a beam of another voice");
+
+        private final Constant.Ratio minNormalGrade = new Constant.Ratio(
+                0.35,
+                "Minimum intrinsic grade of a normal head to discard a small head inside it");
 
         private final Scale.Fraction maxChordDx = new Scale.Fraction(
                 0.25,

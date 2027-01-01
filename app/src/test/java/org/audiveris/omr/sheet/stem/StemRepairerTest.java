@@ -5,6 +5,8 @@
 //------------------------------------------------------------------------------------------------//
 package org.audiveris.omr.sheet.stem;
 
+import org.audiveris.omr.util.VerticalSide;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -21,7 +23,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Tests for the repair of stems printed with cuts: twin stems, and signs next to a stem.
+ * Tests for the repair of stems printed with cuts: twin stems, signs next to a stem, and notes of
+ * another voice next to a chord.
  * <p>
  * Values come from a page with interline 19: a stem is 3 pixels wide, a black head 25 x 21.
  */
@@ -159,6 +162,97 @@ public class StemRepairerTest
         assertFalse(StemsRetriever.isFlagLike(ink, flag, new Rectangle(50, 30, 4, 10), 4));
     }
 
+    /** Two voices start together: the lower note has its own faint stem down. */
+    @Test
+    public void ownStemOnOtherSide ()
+    {
+        final ByteProcessor image = blank();
+        ink(image, 40, 12, 25, 21); // Upper head, with a stem up
+        ink(image, 62, 0, 3, 20);
+        ink(image, 40, 50, 25, 20); // Lower head
+        ink(image, 40, 73, 3, 12); // Its stem, with two cuts
+        ink(image, 40, 88, 3, 32);
+
+        assertTrue(otherSide(image, new Rectangle(40, 50, 25, 20), false));
+        assertTrue(otherSide(image, new Rectangle(40, 50, 25, 20), true));
+    }
+
+    /** A true chord, with the stem cut between its two heads. */
+    @Test
+    public void stemCutInsideChord ()
+    {
+        final ByteProcessor image = blank();
+        ink(image, 40, 30, 25, 21);
+        ink(image, 62, 0, 3, 40);
+        ink(image, 40, 70, 25, 20);
+
+        assertFalse(otherSide(image, new Rectangle(40, 70, 25, 20), false));
+    }
+
+    /** A true chord, with finger numbers below it. */
+    @Test
+    public void fingerNumbersBelowChord ()
+    {
+        final ByteProcessor image = blank();
+        ink(image, 40, 30, 25, 21);
+        ink(image, 62, 0, 3, 52);
+        ink(image, 40, 50, 25, 20);
+
+        for (int y = 74; y < 119; y += 15) {
+            ink(image, 40, y, 4, 10);
+        }
+
+        assertFalse(otherSide(image, new Rectangle(40, 50, 25, 20), false));
+    }
+
+    /** A head between the heads of two voices, both with a stem: nothing to conclude. */
+    @Test
+    public void headBetweenTwoStems ()
+    {
+        final ByteProcessor image = blank();
+        ink(image, 40, 50, 25, 20);
+        ink(image, 62, 0, 3, 25); // Cut stem up
+        ink(image, 62, 29, 3, 21);
+        ink(image, 40, 70, 3, 50); // Full stem down
+
+        assertTrue(otherSide(image, new Rectangle(40, 50, 25, 20), false));
+        assertFalse(otherSide(image, new Rectangle(40, 50, 25, 20), true));
+    }
+
+    /** A stem up which stops below a beam with its stems above: the beam of another voice. */
+    @Test
+    public void beamOfAnotherVoice ()
+    {
+        final Line2D beam = new Line2D.Double(281, 1528.6, 378, 1523.2);
+        final List<Line2D> above = List.of(line(283, 1477, 1533), line(377, 1467, 1528));
+
+        assertTrue(StemRepairer.isOtherBeam(line(304, 1542, 1576), beam, 13, above, 4));
+
+        // The stem reaches the beam, or the beam has another stem on this side
+        assertFalse(StemRepairer.isOtherBeam(line(304, 1535, 1576), beam, 13, above, 4));
+        assertFalse(
+                StemRepairer.isOtherBeam(
+                        line(304, 1542, 1576),
+                        beam,
+                        13,
+                        List.of(line(283, 1477, 1533), line(377, 1524, 1580)),
+                        4));
+    }
+
+    /** With regard to a chord above the head, its stem going up. */
+    private static boolean otherSide (ByteProcessor image,
+                                      Rectangle head,
+                                      boolean betweenChords)
+    {
+        return StemRepairer.hasStemOnOtherSide(
+                image,
+                head,
+                VerticalSide.TOP,
+                betweenChords,
+                19,
+                5);
+    }
+
     private static boolean twins (Line2D one,
                                   Line2D two)
     {
@@ -175,7 +269,7 @@ public class StemRepairerTest
 
     private static ByteProcessor blank ()
     {
-        final ByteProcessor image = new ByteProcessor(100, 100);
+        final ByteProcessor image = new ByteProcessor(100, 130);
         image.setValue(255);
         image.fill();
 

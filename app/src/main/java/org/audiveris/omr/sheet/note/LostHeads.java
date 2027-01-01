@@ -161,7 +161,7 @@ public class LostHeads
         scale = sheet.getScale();
 
         for (Inter inter : sig.inters(Shape.NOTEHEAD_BLACK)) {
-            if (inter.getGrade() >= constants.minHeadGrade.getValue()) {
+            if (isGoodEnough(inter)) {
                 candidates.add((HeadInter) inter);
             } else if (inter.getGrade() >= constants.minEndHeadGrade.getValue()) {
                 poorCandidates.add((HeadInter) inter);
@@ -709,6 +709,51 @@ public class LostHeads
                                 && (trace.getNarrowLength() >= constants.minShortNarrowLength
                                         .getValue()) //
                                 && (trace.getRatio() >= constants.minShortInkRatio.getValue())));
+    }
+
+    //------------//
+    // getStemInk //
+    //------------//
+    /**
+     * Report the ratio of ink along the stem which seems to start at the provided head.
+     *
+     * @param ink       the binary image
+     * @param box       the bounds of the head
+     * @param vSide     where the stem tail is: TOP for a stem on the right side of the head, BOTTOM
+     *                  for a stem on its left side
+     * @param interline the staff interline
+     * @param maxStem   the maximum stem thickness
+     * @return the ratio of ink, or 0 if this ink is not enough for a stem
+     */
+    public static double getStemInk (ByteProcessor ink,
+                                     Rectangle box,
+                                     VerticalSide vSide,
+                                     int interline,
+                                     int maxStem)
+    {
+        final StemTrace trace = StemTrace.trace(
+                ink,
+                box,
+                (vSide == VerticalSide.TOP) ? -1 : 1,
+                interline,
+                maxStem);
+
+        return (isStem(trace) || isCleanStem(trace)) ? trace.getRatio() : 0;
+    }
+
+    //--------------//
+    // isGoodEnough //
+    //--------------//
+    /**
+     * Tell whether a head is good enough to be brought back, whatever its location.
+     *
+     * @param head the head to check
+     * @return true if so
+     */
+    public static boolean isGoodEnough (Inter head)
+    {
+        return (head.getShape() == Shape.NOTEHEAD_BLACK) //
+                && (head.getGrade() >= constants.minHeadGrade.getValue());
     }
 
     //--------//
